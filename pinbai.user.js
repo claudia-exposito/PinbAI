@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PinbAI – bot que aprende a jugar a Space Cadet Pinball
 // @namespace    https://github.com/claudia-exposito/PinbAI
-// @version      5.0
+// @version      5.1
 // @description  Juega solo a 3D Pinball Space Cadet en online-pinball.com: detecta la bola, golpea con los flippers, lee la misión activa, aprende a apuntar y muestra paneles con estadísticas y progreso.
 // @homepageURL  https://github.com/claudia-exposito/PinbAI
 // @match        https://online-pinball.com/games/pinball/SpaceCadetPinball.html*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '5.0';
+  const VERSION = '5.1';
   const REPO = 'https://github.com/claudia-exposito/PinbAI';
   const w = window;
   if (w.__scpbBot) return; w.__scpbBot = true;
@@ -58,8 +58,8 @@
     w.JSEvents.eventHandlers = w.JSEvents.eventHandlers.filter(h => h.eventTypeString !== 'blur');
     w.dispatchEvent(new w.FocusEvent('focus'));
     const api = startBot(gl);
-    startGameOverWatcher(api);
     startPanels(api);
+    w.__api = api;
   }
 
   // =====================================================================================
@@ -294,7 +294,36 @@
     };
     w.__hook = B.on ? hookFn : null;
 
-    // launcher, drains, game over fallback, play time
+    // ---------- new game after Game Over ----------
+    // With a record the game opens a "High Scores" window that blocks F2. Close it (Esc + click "Ok"),
+    // press F2 and check that the score really went back to 0; otherwise try again.
+    function clickOk() {
+      const c = w.Module.canvas, r = c.getBoundingClientRect();
+      const x = r.left + r.width * 0.301, y = r.top + r.height * 0.650;
+      const ev = (t, target) => target.dispatchEvent(new w.MouseEvent(t, { clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: t === 'mouseup' ? 0 : 1, bubbles: true, cancelable: true, view: w }));
+      ev('mousemove', c); setTimeout(() => ev('mousemove', c), 60);
+      setTimeout(() => ev('mousedown', c), 140); setTimeout(() => ev('mouseup', w.document), 240);
+    }
+    let restarting = false;
+    function restartGame(sc) {
+      if (restarting) return; restarting = true; B.logGame(sc); B.msg = 'Fin de partida: empezando otra…';
+      let attempt = 0;
+      const step = () => {
+        attempt++;
+        tap('Escape'); setTimeout(clickOk, 300); setTimeout(() => tap('F2'), 900);
+        setTimeout(() => {
+          if (score() === 0) {
+            restarting = false; B.msg = 'Nueva partida'; B.goal = []; B.restarts = (B.restarts || 0) + 1;
+            lastBall = ballNo(); scoreT = RD(); tries = 0;
+          } else if (attempt < 6) step();
+          else { restarting = false; scoreT = RD(); }   // give up for now; the stall check will call again
+        }, 2500);
+      };
+      step();
+    }
+    const OVER = /Game Over|F2 Starts New Game|Player 1's Score|3D Pinball/;
+
+    // launcher, drains, game over, play time
     let launching = false, tries = 0, lastBall = ballNo(), lastSc = score(), scoreT = RD(), lastDc = w.__dc, lastTick = RD();
     setInterval(() => {
       const now = RD(), dt = now - lastTick; lastTick = now;
@@ -307,9 +336,11 @@
         lastBall = bn; B.mode = 'idle'; press('L', false); press('R', false);
       }
       if (sc !== lastSc) { lastSc = sc; scoreT = now; tries = 0; }
-      if (launching) return;
+      if (launching || restarting) return;
       if (now - scoreT > 5000) {
-        if (tries >= 3) { B.logGame(sc); B.msg = 'Nueva partida'; B.goal = []; tries = 0; scoreT = now; tap('F2'); lastBall = ballNo(); return; }
+        // game over: frozen score > 0 with an end-of-game message, or plunging does nothing
+        if (sc > 0 && (OVER.test(B.msg) || tries >= 3)) { restartGame(sc); return; }
+        if (tries >= 3) { tries = 0; scoreT = now; tap('F2'); return; }
         tries++; launching = true; const k = 'plunge'; if (!S.b[k]) S.b[k] = ARMS.plunge.map(() => ({ n: 0, r: 0 }));
         const i = pick(k); key(' ', 'keydown');
         setTimeout(() => { key(' ', 'keyup'); B.launches++; S.tot.launches++; launching = false; scoreT = RD(); track([[k, i]], false); }, ARMS.plunge[i] / spd());
@@ -322,29 +353,34 @@
       setOn(on) { B.on = on; localStorage.setItem('scpb_on', on ? '1' : '0'); w.__hook = on ? hookFn : null; if (!on) { press('L', false); press('R', false); } },
       setSpeed(s) { w.__setSpeed(s); localStorage.setItem('scpb_speed', s); },
       reset() { localStorage.removeItem(LS); location.reload(); },
+      // ---- export / import of everything learned ----
+      exportData() { return { app: 'PinbAI', version: VERSION, exported: new Date().toISOString(), data: S }; },
+      importData(file, mode) {
+        const d = file && file.app === 'PinbAI' && file.data;
+        if (!d || typeof d.b !== 'object' || !Array.isArray(d.games)) throw new Error('El archivo no es una exportación de PinbAI.');
+        const inc = JSON.parse(JSON.stringify(d));
+        inc.games = inc.games.map(g => typeof g === 'number' ? { s: g } : g);
+        if (mode === 'replace') {
+          for (const k of Object.keys(S)) delete S[k];
+          Object.assign(S, { games: [], b: {}, hits: {}, acc: {} }, inc);
+        } else {   // merge: add up experience from both browsers
+          for (const [k, arr] of Object.entries(inc.b)) {
+            if (!S.b[k]) { S.b[k] = arr; continue; }
+            arr.forEach((s, i) => { if (S.b[k][i]) { S.b[k][i].n += s.n; S.b[k][i].r += s.r; } });
+          }
+          for (const [k, v] of Object.entries(inc.hits || {})) S.hits[k] = (S.hits[k] || 0) + v;
+          for (const [k, a] of Object.entries(inc.acc || {})) { const m = S.acc[k] || (S.acc[k] = { s: 0, h: 0 }); m.s += a.s; m.h += a.h; }
+          const seen = new Set(S.games.map(g => g.t + '|' + g.s));
+          S.games = S.games.concat(inc.games.filter(g => !seen.has(g.t + '|' + g.s))).sort((a, b) => (a.t || '').localeCompare(b.t || ''));
+          const it = inc.tot || {};
+          for (const k of ['shotsL', 'shotsR', 'cradles', 'launches', 'drains', 'playMs', 'decisions', 'explore']) S.tot[k] += it[k] || 0;
+          for (const [k, v] of Object.entries(it.ev || {})) S.tot.ev[k] = (S.tot.ev[k] || 0) + v;
+        }
+        S.tot = Object.assign({ shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, playMs: 0, decisions: 0, explore: 0, ev: {} }, S.tot || {});
+        for (const z of ZONES) S.hits[z.id] = S.hits[z.id] || 0;
+        save();
+      },
     };
-  }
-
-  // After "Game Over" with a record, the game opens a "High Scores" window that blocks F2:
-  // close it (Esc + click "Ok") and start a new game.
-  function startGameOverWatcher(api) {
-    function clickOk() {
-      const c = w.Module.canvas, r = c.getBoundingClientRect();
-      const x = r.left + r.width * 0.301, y = r.top + r.height * 0.650;
-      const ev = (t, target) => target.dispatchEvent(new w.MouseEvent(t, { clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: t === 'mouseup' ? 0 : 1, bubbles: true, cancelable: true, view: w }));
-      ev('mousemove', c); setTimeout(() => ev('mousemove', c), 60);
-      setTimeout(() => ev('mousedown', c), 140); setTimeout(() => ev('mouseup', w.document), 240);
-    }
-    let last = -1, since = RD(), busy = false;
-    setInterval(() => {
-      const B = api.B; if (!B.on || busy) return;
-      const sc = api.score(); if (sc !== last) { last = sc; since = RD(); return; }
-      // a fresh game has score 0, so only a finished game (score > 0) can be stuck here
-      if (sc <= 0 || !/Game Over|F2 Starts New Game/.test(B.msg) || RD() - since < 6000) return;
-      busy = true; B.logGame(sc);
-      tap('Escape'); setTimeout(clickOk, 300);
-      setTimeout(() => { tap('F2'); B.msg = 'Nueva partida'; B.goal = []; since = RD(); busy = false; }, 1000);
-    }, 1000);
   }
 
   // =====================================================================================
@@ -368,58 +404,93 @@
     doc.getElementById('pinbai')?.remove(); doc.getElementById('pinbai-style')?.remove();
 
     const css = `
-#pinbai{--bg:#0b1020;--card:#121a33;--line:#24305a;--txt:#e6ecff;--mut:#8d9bc7;--acc:#5cf2c4;--acc2:#7aa2ff;--warn:#ffb84d;--bad:#ff6b8b;
-  font:13px/1.45 system-ui,Segoe UI,Roboto,sans-serif;color:var(--txt);margin:16px 0;display:grid;gap:12px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
-#pinbai.ov{position:fixed;right:8px;bottom:8px;z-index:99999;width:340px;max-height:92vh;overflow:auto;margin:0;grid-template-columns:1fr}
-#pinbai .card{background:linear-gradient(180deg,#141d3a,#0f1630);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 6px 24px #0006}
-#pinbai h3{margin:0 0 10px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:8px}
-#pinbai h3 b{color:var(--txt);letter-spacing:0;text-transform:none;font-size:15px}
-#pinbai .brand{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
-#pinbai .logo{font-size:22px;font-weight:800;letter-spacing:.02em;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;color:transparent}
-#pinbai .ver{font-size:11px;color:var(--mut);margin-left:6px}
-#pinbai .pill{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:99px;border:1px solid var(--line);font-size:12px;background:#0b1226}
+#pinbai{--line:#24305a;--txt:#e6ecff;--mut:#8d9bc7;--acc:#5cf2c4;--acc2:#7aa2ff;--bad:#ff6b8b;
+  font:13px/1.45 system-ui,Segoe UI,Roboto,sans-serif;color:var(--txt);margin:16px 0;
+  background:linear-gradient(180deg,#141d3a,#0d1429);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px #0007;overflow:hidden}
+#pinbai.ov{position:fixed;right:8px;bottom:8px;z-index:99999;width:380px;max-height:92vh;overflow:auto;margin:0}
+#pinbai .top{display:grid;grid-template-columns:1fr auto;align-items:center;row-gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:#0b1226}
+#pinbai #pb-status{justify-self:end}
+#pinbai .logo{font-size:20px;font-weight:800;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;color:transparent}
+#pinbai .ver{font-size:11px;color:var(--mut);margin-left:4px}
+#pinbai .tabs{grid-column:1/-1;grid-row:2;display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+#pinbai .tabs::-webkit-scrollbar{display:none}
+#pinbai .tab{flex:1 0 auto;white-space:nowrap;text-align:center;background:transparent;border:1px solid transparent;color:var(--mut);border-radius:10px;padding:6px 10px;font:600 13px system-ui;cursor:pointer}
+#pinbai .tab:hover{color:var(--txt);background:#121a33}
+#pinbai .tab.act{color:var(--acc);border-color:var(--line);background:#141d3a;box-shadow:inset 0 -2px 0 var(--acc)}
+#pinbai .body{padding:14px}
+#pinbai .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start}
+#pinbai .box{background:#0f1630;border:1px solid var(--line);border-radius:12px;padding:12px}
+#pinbai h4{margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);font-weight:700}
+#pinbai .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);font-size:12px;background:#0b1226;color:var(--txt);cursor:pointer}
 #pinbai .dot{width:8px;height:8px;border-radius:50%;background:var(--bad)} #pinbai .on .dot{background:var(--acc);box-shadow:0 0 8px var(--acc)}
-#pinbai .score{font:800 34px/1.1 ui-monospace,Consolas,monospace;color:#fff;text-shadow:0 0 18px #5cf2c455}
-#pinbai .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-#pinbai .sp{justify-content:space-between}
-#pinbai button{background:#0b1226;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer;font:600 12px system-ui}
+#pinbai .score{font:800 36px/1.1 ui-monospace,Consolas,monospace;color:#fff;text-shadow:0 0 18px #5cf2c455}
+#pinbai .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap} #pinbai .sp{justify-content:space-between}
+#pinbai button.b{background:#0b1226;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;font:600 12px system-ui}
+#pinbai button.b:hover{border-color:var(--acc2)}
 #pinbai button.sel{border-color:var(--acc);color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
-#pinbai .msg{background:#060b18;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:12px ui-monospace,Consolas,monospace;color:#ffd77a;min-height:20px}
+#pinbai .msg{background:#060b18;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:12px ui-monospace,Consolas,monospace;color:#ffd77a}
 #pinbai .goal{display:flex;align-items:center;gap:10px;background:#0b1730;border:1px solid #2a4a7a;border-radius:10px;padding:8px 10px}
-#pinbai .goal .ic{font-size:22px}
+#pinbai .goal .ic{font-size:24px}
 #pinbai .kv{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 #pinbai .kv div{background:#0b1226;border:1px solid var(--line);border-radius:10px;padding:8px}
-#pinbai .kv i{display:block;font-style:normal;color:var(--mut);font-size:11px}
-#pinbai .kv b{font-size:17px}
+#pinbai .kv i{display:block;font-style:normal;color:var(--mut);font-size:11px} #pinbai .kv b{font-size:17px}
 #pinbai .bar{height:8px;background:#0b1226;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
 #pinbai .bar span{display:block;height:100%;background:linear-gradient(90deg,var(--acc2),var(--acc))}
 #pinbai table{width:100%;border-collapse:collapse;font-size:12px}
-#pinbai td,#pinbai th{padding:4px 6px;border-bottom:1px solid #1b2547;text-align:left}
-#pinbai th{color:var(--mut);font-weight:600}
+#pinbai td,#pinbai th{padding:4px 6px;border-bottom:1px solid #1b2547;text-align:left} #pinbai th{color:var(--mut);font-weight:600}
 #pinbai .num{text-align:right;font-variant-numeric:tabular-nums}
-#pinbai .top3 li{display:flex;justify-content:space-between;padding:3px 0}
-#pinbai ol{margin:0;padding-left:20px}
+#pinbai .medal{display:flex;justify-content:space-between;padding:4px 0;font-variant-numeric:tabular-nums}
 #pinbai .mut{color:var(--mut)} #pinbai .good{color:var(--acc)} #pinbai .bad{color:var(--bad)}
-#pinbai dl{margin:0} #pinbai dt{font-weight:700;color:var(--acc);margin-top:8px} #pinbai dd{margin:2px 0 0;color:#c8d2f0}
+#pinbai dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 18px}
+#pinbai dt{font-weight:700;color:var(--acc);margin-top:6px} #pinbai dd{margin:2px 0 0;color:#c8d2f0}
 #pinbai a{color:var(--acc2)}
 #pinbai .split{display:flex;height:10px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
 #pinbai .split .l{background:var(--acc2)} #pinbai .split .r{background:var(--acc)}
-#pinbai .tabs{display:none}
+#pinbai .note{font-size:12px;color:var(--mut);margin-top:6px}
 `;
     const st = doc.createElement('style'); st.id = 'pinbai-style'; st.textContent = css; doc.head.appendChild(st);
+    const TABS = [['juego', '🎮 Partida'], ['stats', '📊 Estadísticas'], ['train', '🏆 Marcador'], ['help', '❓ Ayuda']];
+    let tab = localStorage.getItem('pinbai_tab') || 'juego';
     const root = doc.createElement('section'); root.id = 'pinbai'; if (overlay) root.className = 'ov';
-    root.innerHTML = `<div class="card" id="pb-1"></div><div class="card" id="pb-2"></div><div class="card" id="pb-3"></div><div class="card" id="pb-4"></div>`;
+    root.innerHTML = `<div class="top"><div><span class="logo">PinbAI</span><span class="ver">v${VERSION}</span></div>
+      <nav class="tabs">${TABS.map(([id, l]) => `<button class="tab" data-tab="${id}">${l}</button>`).join('')}</nav>
+      <span id="pb-status"></span></div><div class="body" id="pb-body"></div>
+      <input type="file" id="pb-file" accept=".json,application/json" style="display:none">`;
     if (host) host.after(root); else doc.body.appendChild(root);
     const $ = id => root.querySelector('#' + id);
-    // only touch the DOM when a card's content changed (keeps buttons clickable)
-    const setHTML = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } };
+    const setHTML = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } };   // keeps buttons clickable
+    const flash = t => { B.note = t; B.noteT = RD(); };
+
+    // ---- export / import ----
+    function exportLearning() {
+      const blob = new Blob([JSON.stringify(api.exportData(), null, 1)], { type: 'application/json' });
+      const a = doc.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = `pinbai-aprendizaje-${new Date().toISOString().slice(0, 10)}.json`;
+      doc.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      flash('Aprendizaje exportado.');
+    }
+    let importMode = 'merge';
+    $('pb-file').addEventListener('change', async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try {
+        api.importData(JSON.parse(await f.text()), importMode);
+        flash(importMode === 'merge' ? `Importado y combinado: ${f.name}` : `Importado (reemplazado): ${f.name}`);
+      } catch (err) { flash('No se pudo importar: ' + err.message); }
+    });
 
     root.addEventListener('click', e => {
+      const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; localStorage.setItem('pinbai_tab', tab); render(); return; }
       const b = e.target.closest('button'); if (!b) return;
       const a = b.dataset.act;
       if (a === 'on') api.setOn(!B.on);
       else if (a === 'spd') api.setSpeed(+b.dataset.v);
-      else if (a === 'reset' && w.confirm('¿Borrar todo lo aprendido y el historial de partidas? No se puede deshacer.')) api.reset();
+      else if (a === 'export') exportLearning();
+      else if (a === 'import-merge' || a === 'import-replace') {
+        importMode = a === 'import-merge' ? 'merge' : 'replace';
+        if (importMode === 'replace' && !w.confirm('Se sustituirá todo lo aprendido en este navegador por el archivo. ¿Continuar?')) return;
+        $('pb-file').click();
+      } else if (a === 'reset' && w.confirm('¿Borrar todo lo aprendido y el historial de partidas? No se puede deshacer.')) api.reset();
+      render();
     });
 
     const fmt = n => (n == null ? '—' : Math.round(n).toLocaleString('es-ES'));
@@ -428,112 +499,117 @@
     const goalIcon = { rampa: '🚀', hiper: '🌀', orbita: '🕳️', booster: '🎯', reentrada: '🛰️', bumpers: '💥' };
     const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     const dur = ms => { const s = Math.round(ms / 1000), h = s / 3600 | 0, m = (s % 3600) / 60 | 0; return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`; };
-    function spark(vals, wdt = 300, hgt = 60, color = '#5cf2c4') {
+    function spark(vals, wdt = 600, hgt = 70) {
       if (vals.length < 2) return '<div class="mut">Aún no hay suficientes partidas.</div>';
       const mx = Math.max(...vals), mn = Math.min(...vals, 0), sx = wdt / (vals.length - 1), sy = v => hgt - 4 - (v - mn) / ((mx - mn) || 1) * (hgt - 8);
-      const pts = vals.map((v, i) => `${(i * sx).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
+      const line = arr => arr.map((v, i) => `${(i * sx).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
       const ma = vals.map((_, i) => { const a = vals.slice(Math.max(0, i - 4), i + 1); return a.reduce((p, c) => p + c, 0) / a.length; });
-      const pts2 = ma.map((v, i) => `${(i * sx).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
       return `<svg viewBox="0 0 ${wdt} ${hgt}" width="100%" height="${hgt}" preserveAspectRatio="none">
-        <polyline points="${pts}" fill="none" stroke="${color}" stroke-opacity=".45" stroke-width="1.5"/>
-        <polyline points="${pts2}" fill="none" stroke="#7aa2ff" stroke-width="2.5"/></svg>`;
+        <polyline points="${line(vals)}" fill="none" stroke="#5cf2c4" stroke-opacity=".45" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+        <polyline points="${line(ma)}" fill="none" stroke="#7aa2ff" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
     }
 
-    function render() {
-      const games = S.games, scores = games.map(g => g.s);
-      const top3 = [...scores].sort((a, b) => b - a).slice(0, 3);
-      const g = B.goal, sp = api.spd(), T = S.tot, ev = T.ev;
+    function viewGame() {
+      const scores = S.games.map(g => g.s), top3 = [...new Set(scores)].sort((a, b) => b - a).slice(0, 3);
+      const g = B.goal, sp = api.spd();
+      return `<div class="grid">
+        <div class="box"><h4>Marcador</h4>
+          <div class="row sp"><div class="score">${fmt(api.score())}</div>
+            <div class="num"><div class="mut">Bola</div><div style="font-size:26px;font-weight:800">${api.ballNo()}<span class="mut" style="font-size:14px">/3</span></div></div></div>
+          <div class="row" style="margin-top:10px"><span class="mut">Velocidad</span>
+            ${[1, 1.5, 2].map(v => `<button class="b ${sp === v ? 'sel' : ''}" data-act="spd" data-v="${v}">${v}×</button>`).join('')}
+            <span class="pill" style="margin-left:auto;cursor:default">🎖️ ${esc(B.rank)}</span></div></div>
+        <div class="box"><h4>Juego</h4>
+          <div class="mut" style="margin-bottom:4px">Mensaje del juego</div><div class="msg">${esc(B.msg || '—')}</div>
+          <div class="mut" style="margin:10px 0 4px">Objetivo prioritario</div>
+          <div class="goal"><span class="ic">${g.length ? goalIcon[g[0]] : '✨'}</span>
+            <div><b>${g.length ? g.map(zname).join(' o ') : 'Libre'}</b><div class="mut" style="font-size:12px">${g.length ? 'La misión activa pide este tiro' : 'Sin misión concreta: cualquier zona puntúa'}</div></div></div></div>
+        <div class="box"><h4>🏆 Top 3</h4>
+          ${top3.length ? top3.map((s, i) => `<div class="medal"><span>${['🥇', '🥈', '🥉'][i]}</span><b>${fmt(s)}</b></div>`).join('') : '<div class="mut">Sin partidas todavía</div>'}
+          <div class="note">Partidas jugadas: ${S.games.length}</div></div>
+      </div>`;
+    }
 
-      // ---- 1. live game ----
-      setHTML($('pb-1'), `
-        <div class="brand"><div><span class="logo">PinbAI</span><span class="ver">v${VERSION}</span></div>
-          <button data-act="on" class="pill ${B.on ? 'on' : ''}"><span class="dot"></span>${B.on ? 'Jugando' : 'En pausa'}</button></div>
-        <div class="row sp"><div><div class="mut">Puntos</div><div class="score">${fmt(api.score())}</div></div>
-          <div class="num"><div class="mut">Bola</div><div style="font-size:24px;font-weight:800">${api.ballNo()}<span class="mut" style="font-size:14px">/3</span></div></div></div>
-        <div class="row" style="margin:10px 0"><span class="mut">Velocidad</span>
-          ${[1, 1.5, 2].map(v => `<button data-act="spd" data-v="${v}" class="${sp === v ? 'sel' : ''}">${v}×</button>`).join('')}
-          <span class="pill" style="margin-left:auto">🎖️ ${esc(B.rank)}</span></div>
-        <div class="mut" style="margin-bottom:4px">Mensaje del juego</div>
-        <div class="msg">${esc(B.msg || '—')}</div>
-        <div class="mut" style="margin:10px 0 4px">Objetivo prioritario</div>
-        <div class="goal"><span class="ic">${g.length ? goalIcon[g[0]] : '✨'}</span>
-          <div><b>${g.length ? g.map(zname).join(' o ') : 'Libre'}</b><div class="mut" style="font-size:12px">${g.length ? 'La misión activa pide este tiro' : 'Sin misión concreta: cualquier zona puntúa'}</div></div></div>
-        <div class="mut" style="margin:10px 0 4px">🏆 Top 3</div>
-        <ol class="top3">${top3.length ? top3.map(s => `<li><span>${fmt(s)}</span></li>`).join('') : '<li class="mut">Sin partidas todavía</li>'}</ol>`);
-
-      // ---- 2. statistics ----
+    function viewStats() {
+      const T = S.tot, ev = T.ev, scores = S.games.map(g => g.s);
       const sl = T.shotsL, sr = T.shotsR, stot = sl + sr || 1;
       const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
       const maxHit = Math.max(1, ...ZONES.map(z => S.hits[z.id]));
-      setHTML($('pb-2'), `
-        <h3>📊 Estadísticas</h3>
-        <div class="kv">
-          <div><i>Partidas</i><b>${games.length}</b></div><div><i>Media</i><b>${fmt(avg)}</b></div><div><i>Récord</i><b>${fmt(top3[0])}</b></div>
-          <div><i>Tiempo jugado</i><b style="font-size:14px">${dur(T.playMs)}</b></div><div><i>Bolas perdidas</i><b>${T.drains}</b></div><div><i>Lanzamientos</i><b>${T.launches}</b></div>
-        </div>
-        <div style="margin:12px 0 4px" class="row sp"><span>Tiros izquierda <b>${sl}</b></span><span>derecha <b>${sr}</b></span></div>
-        <div class="split"><div class="l" style="width:${100 * sl / stot}%"></div><div class="r" style="width:${100 * sr / stot}%"></div></div>
-        <div class="row sp" style="margin-top:6px"><span class="mut">Bolas atrapadas</span><b>${T.cradles}</b></div>
-        <div class="mut" style="margin:10px 0 4px">Zonas alcanzadas</div>
-        <table>${ZONES.map(z => `<tr><td style="width:40%">${goalIcon[z.id]} ${z.short}</td><td><div class="bar"><span style="width:${100 * S.hits[z.id] / maxHit}%"></span></div></td><td class="num">${S.hits[z.id]}</td></tr>`).join('')}</table>
-        <div class="mut" style="margin:10px 0 4px">Precisión por objetivo de misión</div>
-        <table>${Object.entries(S.acc).map(([k, a]) => `<tr><td>${k.split('+').map(zname).join(' / ')}</td><td class="num">${a.h}/${a.s}</td><td class="num"><b class="${pct(a.h, a.s) >= 20 ? 'good' : ''}">${pct(a.h, a.s)}%</b></td></tr>`).join('') || '<tr><td class="mut">Sin datos</td></tr>'}</table>
-        <div class="mut" style="margin:10px 0 4px">Eventos del juego</div>
-        <div class="kv">
+      return `<div class="grid">
+        <div class="box"><h4>General</h4><div class="kv">
+          <div><i>Partidas</i><b>${S.games.length}</b></div><div><i>Media</i><b>${fmt(avg)}</b></div><div><i>Récord</i><b>${fmt(scores.length ? Math.max(...scores) : null)}</b></div>
+          <div><i>Tiempo jugado</i><b style="font-size:14px">${dur(T.playMs)}</b></div><div><i>Bolas perdidas</i><b>${T.drains}</b></div><div><i>Lanzamientos</i><b>${T.launches}</b></div></div>
+          <div style="margin:12px 0 4px" class="row sp"><span>Tiros izquierda <b>${sl}</b></span><span>derecha <b>${sr}</b></span></div>
+          <div class="split"><div class="l" style="width:${100 * sl / stot}%"></div><div class="r" style="width:${100 * sr / stot}%"></div></div>
+          <div class="row sp" style="margin-top:6px"><span class="mut">Bolas atrapadas</span><b>${T.cradles}</b></div></div>
+        <div class="box"><h4>Zonas alcanzadas</h4>
+          <table>${ZONES.map(z => `<tr><td style="width:38%">${goalIcon[z.id]} ${z.short}</td><td><div class="bar"><span style="width:${100 * S.hits[z.id] / maxHit}%"></span></div></td><td class="num">${S.hits[z.id]}</td></tr>`).join('')}</table>
+          <h4 style="margin-top:12px">Precisión por objetivo de misión</h4>
+          <table>${Object.entries(S.acc).map(([k, a]) => `<tr><td>${k.split('+').map(zname).join(' / ')}</td><td class="num">${a.h}/${a.s}</td><td class="num"><b class="${pct(a.h, a.s) >= 20 ? 'good' : ''}">${pct(a.h, a.s)}%</b></td></tr>`).join('') || '<tr><td class="mut">Sin datos</td></tr>'}</table></div>
+        <div class="box"><h4>Eventos del juego</h4><div class="kv">
           <div><i>Misiones aceptadas</i><b>${ev.accepted || 0}</b></div><div><i>Misiones superadas</i><b>${ev.completed || 0}</b></div><div><i>Abortadas</i><b>${ev.aborted || 0}</b></div>
           <div><i>Bolas extra</i><b>${ev.extraBall || 0}</b></div><div><i>Bolas salvadas</i><b>${ev.ballSave || 0}</b></div><div><i>Ascensos</i><b>${ev.promotion || 0}</b></div>
           <div><i>Skill shots</i><b>${ev.skillShot || 0}</b></div><div><i>Jackpots</i><b>${ev.jackpot || 0}</b></div><div><i>Multibola</i><b>${ev.multiball || 0}</b></div>
-          <div><i>Tiros reflejo</i><b>${ev.reflex || 0}</b></div><div><i>Multiplicadores</i><b>${ev.multiplier || 0}</b></div><div><i>Tilts</i><b class="${ev.tilt ? 'bad' : ''}">${ev.tilt || 0}</b></div>
-        </div>`);
+          <div><i>Tiros reflejo</i><b>${ev.reflex || 0}</b></div><div><i>Multiplicadores</i><b>${ev.multiplier || 0}</b></div><div><i>Tilts</i><b class="${ev.tilt ? 'bad' : ''}">${ev.tilt || 0}</b></div></div></div>
+      </div>`;
+    }
 
-      // ---- 3. scoreboard + training ----
-      const last = games.slice(-10).reverse();
+    function viewTrain() {
+      const T = S.tot, games = S.games, scores = games.map(g => g.s), last = games.slice(-10).reverse();
       const half = Math.floor(scores.length / 2);
       const early = half >= 3 ? scores.slice(0, half).reduce((a, b) => a + b, 0) / half : null;
       const late = half >= 3 ? scores.slice(-half).reduce((a, b) => a + b, 0) / half : null;
       const trend = early ? Math.round(100 * (late - early) / early) : null;
-      const explorePct = pct(T.explore, T.decisions);
       const learned = Object.values(S.b).reduce((a, arr) => a + arr.reduce((p, s) => p + s.n, 0), 0);
       const bestVal = k => { const i = api.bestIdx(k); return i < 0 ? '—' : api.val(k, i); };
       const goalsSeen = [[], ...Object.keys(S.acc).map(k => k.split('+'))];
-      setHTML($('pb-3'), `
-        <h3>🏆 Marcador y entrenamiento</h3>
-        <div class="mut">Puntuación por partida <span style="color:#7aa2ff">— media móvil (5)</span></div>
-        ${spark(scores.slice(-60))}
-        <div class="kv" style="margin:10px 0">
-          <div><i>Tendencia</i><b class="${trend > 0 ? 'good' : trend < 0 ? 'bad' : ''}">${trend == null ? '—' : (trend > 0 ? '+' : '') + trend + '%'}</b></div>
-          <div><i>Experiencias</i><b>${fmt(learned)}</b></div><div><i>Exploración</i><b>${explorePct}%</b></div>
-        </div>
-        <table><tr><th>#</th><th class="num">Puntos</th><th class="num">Dur.</th><th class="num">Tiros</th><th class="num">Prec.</th><th>Rango</th></tr>
-        ${last.map((x, i) => `<tr><td>${games.length - i}</td><td class="num"><b>${fmt(x.s)}</b></td><td class="num">${x.dur != null ? Math.round(x.dur / 60) + "'" : '—'}</td><td class="num">${x.shots ?? '—'}</td><td class="num">${x.prec != null ? x.prec + '%' : '—'}</td><td>${x.rank || '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin partidas todavía</td></tr>'}</table>
-        <div class="mut" style="margin:10px 0 4px">Ajustes aprendidos por objetivo</div>
-        <table><tr><th>Objetivo</th><th class="num">Anticipo I/D</th><th class="num">Apuntar I/D</th><th class="num">Atrapar I/D</th></tr>
-        ${goalsSeen.map(gl => `<tr><td>${gl.length ? gl.map(zname).join('/') : 'Libre'}</td><td class="num">${bestVal(api.ak('lead', 'L', gl))}/${bestVal(api.ak('lead', 'R', gl))} fr</td><td class="num">${bestVal(api.ak('aim', 'L', gl))}/${bestVal(api.ak('aim', 'R', gl))} ms</td><td class="num">${bestVal(api.ak('catch', 'L', gl))}/${bestVal(api.ak('catch', 'R', gl))}</td></tr>`).join('')}
-        </table>
-        <div class="row sp" style="margin-top:6px"><span class="mut">Lanzador preferido</span><b>${bestVal('plunge')} ms</b></div>
-        <div class="row" style="margin-top:10px"><button data-act="reset">🗑️ Reiniciar aprendizaje</button></div>`);
+      return `<div class="grid">
+        <div class="box" style="grid-column:1/-1"><h4>Puntuación por partida <span style="color:#7aa2ff;text-transform:none;letter-spacing:0">— media móvil de 5</span></h4>
+          ${spark(scores.slice(-80))}
+          <div class="kv" style="margin-top:10px">
+            <div><i>Tendencia</i><b class="${trend > 0 ? 'good' : trend < 0 ? 'bad' : ''}">${trend == null ? '—' : (trend > 0 ? '+' : '') + trend + '%'}</b></div>
+            <div><i>Experiencias</i><b>${fmt(learned)}</b></div><div><i>Exploración</i><b>${pct(T.explore, T.decisions)}%</b></div></div></div>
+        <div class="box"><h4>Últimas partidas</h4>
+          <table><tr><th>#</th><th class="num">Puntos</th><th class="num">Min</th><th class="num">Tiros</th><th class="num">Prec.</th><th>Rango</th></tr>
+          ${last.map((x, i) => `<tr><td>${games.length - i}</td><td class="num"><b>${fmt(x.s)}</b></td><td class="num">${x.dur != null ? (x.dur / 60).toFixed(1) : '—'}</td><td class="num">${x.shots ?? '—'}</td><td class="num">${x.prec != null ? x.prec + '%' : '—'}</td><td>${x.rank || '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin partidas todavía</td></tr>'}</table></div>
+        <div class="box"><h4>Ajustes aprendidos por objetivo</h4>
+          <table><tr><th>Objetivo</th><th class="num">Anticipo I/D</th><th class="num">Apuntar I/D</th><th class="num">Atrapar I/D</th></tr>
+          ${goalsSeen.map(gl => `<tr><td>${gl.length ? gl.map(zname).join('/') : 'Libre'}</td><td class="num">${bestVal(api.ak('lead', 'L', gl))}/${bestVal(api.ak('lead', 'R', gl))}</td><td class="num">${bestVal(api.ak('aim', 'L', gl))}/${bestVal(api.ak('aim', 'R', gl))}</td><td class="num">${bestVal(api.ak('catch', 'L', gl))}/${bestVal(api.ak('catch', 'R', gl))}</td></tr>`).join('')}</table>
+          <div class="row sp" style="margin-top:6px"><span class="mut">Lanzador preferido</span><b>${bestVal('plunge')} ms</b></div></div>
+        <div class="box"><h4>Aprendizaje: guardar y cargar</h4>
+          <div class="row"><button class="b" data-act="export">⬇️ Exportar</button>
+            <button class="b" data-act="import-merge">⬆️ Importar y combinar</button>
+            <button class="b" data-act="import-replace">⬆️ Importar y reemplazar</button></div>
+          <div class="note">Exporta un archivo .json con todo lo aprendido y el historial. «Combinar» suma la experiencia del archivo a la de este navegador (útil para entrenar en varios PC); «reemplazar» la sustituye.</div>
+          <div class="row" style="margin-top:12px"><button class="b" data-act="reset">🗑️ Reiniciar aprendizaje</button></div></div>
+      </div>`;
     }
 
-    // ---- 4. help (static) ----
-    $('pb-4').innerHTML = `
-      <h3>❓ Cómo leer los paneles</h3>
-      <dl>
+    const helpHTML = `<dl>
         <dt>Objetivo prioritario</dt><dd>Zona a la que apunta el bot. Sale del mensaje de la misión activa (p. ej. «Launches Left» → rampa de lanzamiento).</dd>
         <dt>Rampa · Hiper · Órbita · Booster · Reentrada · Bumpers</dt><dd>Zonas de la mesa que el bot reconoce cuando la bola entra subiendo. Rampa e hiperespacio aceptan y avanzan misiones; el hiperespacio repetido da bola extra.</dd>
         <dt>Bola atrapada</dt><dd>El bot mantiene el flipper arriba para parar la bola, la suelta y dispara con un retraso aprendido: así apunta.</dd>
-        <dt>Anticipo</dt><dd>Cuántos fotogramas antes del impacto previsto golpea el flipper.</dd>
+        <dt>Anticipo</dt><dd>Fotogramas antes del impacto previsto en que golpea el flipper.</dd>
         <dt>Apuntar</dt><dd>Milisegundos de espera tras soltar una bola atrapada; cambia el ángulo del tiro.</dd>
         <dt>Atrapar</dt><dd>Velocidad máxima de la bola por debajo de la cual intenta atraparla en vez de golpear.</dd>
-        <dt>Precisión</dt><dd>Tiros que entraron en la zona que pedía la misión, entre los tiros hechos con esa misión activa.</dd>
-        <dt>Experiencias · Exploración</dt><dd>El bot aprende con un algoritmo de «bandido» (UCB1): prueba opciones, puntúa el resultado (puntos, zona alcanzada, bola perdida) y se queda con lo mejor. Exploración = % de veces que prueba algo distinto de su mejor opción actual.</dd>
+        <dt>Precisión</dt><dd>Tiros que entraron en la zona que pedía la misión, entre los hechos con esa misión activa.</dd>
+        <dt>Experiencias · Exploración</dt><dd>Aprende con un algoritmo de «bandido» (UCB1): prueba opciones, puntúa el resultado (puntos, zona alcanzada, bola perdida) y se queda con lo mejor. Exploración = % de veces que prueba algo distinto de su mejor opción.</dd>
         <dt>Tendencia</dt><dd>Media de la mitad reciente de partidas frente a la primera mitad.</dd>
+        <dt>Rango</dt><dd>Se calcula contando los ascensos («Promotion») de la partida, empezando en Cadet.</dd>
         <dt>Velocidad</dt><dd>Acelera el reloj del juego. 2× es el máximo útil.</dd>
+        <dt>Exportar / importar</dt><dd>Guarda o carga lo aprendido en un archivo para llevarlo a otro navegador o PC.</dd>
       </dl>
-      <div style="margin-top:12px" class="row sp"><a href="${REPO}" target="_blank" rel="noopener">⭐ github.com/claudia-exposito/PinbAI</a></div>
-      <div class="mut" style="margin-top:8px;font-size:12px">PinbAI v${VERSION} · creado por claudia-exposito con Claude (Anthropic).<br>
-      3D Pinball «Space Cadet» © Cinematronics / Maxis / Microsoft · versión web servida por online-pinball.com.<br>
+      <div style="margin-top:14px" class="row sp"><a href="${REPO}" target="_blank" rel="noopener">⭐ github.com/claudia-exposito/PinbAI</a></div>
+      <div class="note">PinbAI v${VERSION} · creado por claudia-exposito con Claude (Anthropic).
+      3D Pinball «Space Cadet» © Cinematronics / Maxis / Microsoft · versión web servida por online-pinball.com.
       Proyecto educativo sin afiliación con ninguno de ellos.</div>`;
 
+    function render() {
+      root.querySelectorAll('.tab').forEach(b => b.classList.toggle('act', b.dataset.tab === tab));
+      const note = B.note && RD() - B.noteT < 6000 ? `<span class="mut" style="margin-right:8px">${esc(B.note)}</span>` : '';
+      setHTML($('pb-status'), `${note}<button class="pill ${B.on ? 'on' : ''}" data-act="on"><span class="dot"></span>${B.on ? 'Jugando' : 'En pausa'}</button>`);
+      setHTML($('pb-body'), tab === 'stats' ? viewStats() : tab === 'train' ? viewTrain() : tab === 'help' ? helpHTML : viewGame());
+    }
     render(); setInterval(render, 500);
   }
 })();

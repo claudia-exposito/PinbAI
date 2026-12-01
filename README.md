@@ -8,8 +8,9 @@ Bot que juega y **aprende** a jugar a *3D Pinball Space Cadet* en
 - **Atrapa y apunta**: para la bola con el flipper levantado y la suelta con un retraso que decide el ángulo del tiro.
 - **Sigue las misiones**: lee de la memoria del juego el mensaje de la misión activa («Launches Left», «Re-Entries Left»…) y prioriza el tiro que la hace avanzar.
 - **Aprende**: cada decisión es un *bandido multibrazo* (UCB1) recompensado con los puntos ganados, la zona alcanzada y las bolas perdidas.
-- **Encadena partidas**: cierra la ventana de récords y empieza otra automáticamente.
-- **Paneles**: partida en vivo, estadísticas, marcador con progreso del entrenamiento y ayuda.
+- **Encadena partidas**: cierra la ventana de récords, empieza otra y comprueba que el marcador vuelve a 0.
+- **Panel con 4 pestañas** debajo del juego: partida en vivo, estadísticas, marcador/entrenamiento y ayuda.
+- **Exportar / importar** lo aprendido en un `.json` (combinar o reemplazar) para llevarlo a otro PC.
 - **Velocidad 1× / 1,5× / 2×** para entrenar más rápido.
 
 ## Instalación
@@ -20,16 +21,22 @@ Bot que juega y **aprende** a jugar a *3D Pinball Space Cadet* en
    (O crea un script nuevo en Tampermonkey y pega el contenido.)
 3. Abre https://online-pinball.com/play/space-cadet-pinball/
 
-Los paneles aparecen debajo del juego y el bot empieza a jugar solo.
+El panel aparece debajo del juego y el bot empieza a jugar solo.
 
-## Paneles
+## Pestañas del panel
 
-| Panel | Contenido |
+| Pestaña | Contenido |
 |---|---|
-| **PinbAI** | Estado, puntos, bola, velocidad, rango, mensaje del juego, objetivo prioritario y top 3 |
-| **Estadísticas** | Partidas, media, récord, tiempo jugado, tiros izquierda/derecha, zonas alcanzadas, precisión por objetivo, eventos del juego |
-| **Marcador y entrenamiento** | Gráfica de puntuaciones con media móvil, tendencia, experiencias, exploración, últimas partidas y ajustes aprendidos |
-| **Ayuda** | Glosario de conceptos y créditos |
+| **🎮 Partida** | Estado (jugando/en pausa), puntos, bola, velocidad, rango, mensaje del juego, objetivo prioritario y top 3 |
+| **📊 Estadísticas** | Partidas, media, récord, tiempo jugado, tiros izquierda/derecha, zonas alcanzadas, precisión por objetivo, eventos del juego |
+| **🏆 Marcador** | Gráfica de puntuaciones con media móvil, tendencia, experiencias, exploración, últimas partidas, ajustes aprendidos y exportar/importar |
+| **❓ Ayuda** | Glosario de conceptos y créditos |
+
+## Llevar el aprendizaje a otro PC
+
+En **🏆 Marcador → Exportar** se descarga `pinbai-aprendizaje-AAAA-MM-DD.json`. En el otro navegador:
+- **Importar y combinar** suma esa experiencia a la que ya tenga (entrenar en varios PC a la vez).
+- **Importar y reemplazar** sustituye todo por el contenido del archivo.
 
 ## Cómo funciona
 
