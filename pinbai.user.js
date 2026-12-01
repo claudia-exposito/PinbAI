@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PinbAI – bot que aprende a jugar a Space Cadet Pinball
 // @namespace    https://github.com/claudia-exposito/PinbAI
-// @version      5.2
+// @version      5.3
 // @description  Juega solo a 3D Pinball Space Cadet en online-pinball.com: detecta la bola, golpea con los flippers, lee la misión activa, aprende a apuntar y muestra paneles con estadísticas y progreso.
 // @homepageURL  https://github.com/claudia-exposito/PinbAI
 // @match        https://online-pinball.com/games/pinball/SpaceCadetPinball.html*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '5.2';
+  const VERSION = '5.3';
   const REPO = 'https://github.com/claudia-exposito/PinbAI';
   const w = window;
   if (w.__scpbBot) return; w.__scpbBot = true;
@@ -55,7 +55,6 @@
     gl.drawArrays = function () {
       const r = od.apply(gl, arguments); w.__dc++;
       if (w.__hook) { try { w.__hook(gl); } catch (e) { w.__err = String(e); } }
-      if (w.__capture) { try { w.__capture(gl); } catch (e) { w.__capture = null; } }
       return r;
     };
     // keep playing when the window loses focus, and un-pause now
@@ -312,36 +311,41 @@
     w.__hook = B.on ? hookFn : null;
 
     // ---------- new game after Game Over ----------
-    // With a record the game opens a "High Scores" window (ImGui) that blocks F2. Its position is not fixed,
-    // so the bot captures a frame, finds the window's blue title bar and clicks "Ok" relative to it (Ok keeps
-    // the record in the game's table; Cancel would drop it). Then F2, and it checks that the score went back
-    // to 0. ImGui only registers a click after the pointer has hovered the button for a few frames.
-    function captureFrame() {   // full frame read after the last draw call of the next ~60 ms
-      return new Promise(res => {
-        const c = cnv, buf2 = new Uint8Array(c.width * c.height * 4), t0 = RP();
-        w.__capture = gl2 => { gl2.readPixels(0, 0, c.width, c.height, gl2.RGBA, gl2.UNSIGNED_BYTE, buf2); if (RP() - t0 > 60) { w.__capture = null; res({ buf: buf2, W: c.width, H: c.height }); } };
-        setTimeout(() => { if (w.__capture) { w.__capture = null; res(null); } }, 1500);
-      });
-    }
-    async function findHighScores() {
-      const f = await captureFrame(); if (!f) return null;
-      const { buf: b, W: FW, H: FH } = f, r = cnv.getBoundingClientRect(), pxPerCss = FW / r.width;
-      const minLen = 200 * pxPerCss, maxLen = 420 * pxPerCss;
-      let top = -1, left = -1, rows = 0;
-      for (let y = 0; y < FH; y++) {
-        let s = -1, found = -1;
-        for (let x = 0; x <= FW; x++) {
-          // title bar colour of the window ≈ rgb(76, 92, 125)
-          const i = ((FH - 1 - y) * FW + x) * 4, blue = x < FW && Math.abs(b[i] - 76) < 22 && Math.abs(b[i + 1] - 92) < 22 && Math.abs(b[i + 2] - 125) < 22;
-          if (blue && s < 0) s = x;
-          if (!blue && s >= 0) { if (x - s >= minLen && x - s <= maxLen) { found = s; break; } s = -1; }
-        }
-        if (found >= 0 && (rows === 0 || Math.abs(found - left) <= 2)) { if (rows === 0) { top = y; left = found; } rows++; if (rows >= 10) break; }
-        else if (found < 0 && rows > 0 && rows < 10) rows = 0;
+    // With a record the game opens a "High Scores" window (Dear ImGui) that blocks F2. Its position is NOT
+    // stable on screen: ImGui places it once (centred in the canvas size of that moment) and then keeps that
+    // position in canvas pixels, so after the window/canvas is resized it is no longer centred. The stable
+    // reference is ImGui's own window struct in the game's memory:
+    //   +0   const char* Name  ("High Scores")
+    //   +12  ImVec2 Pos        (canvas px)
+    //   +20  ImVec2 Size
+    //   +138 / +139  Active / WasActive  (1 while the window is open)
+    // "Ok" sits 18 px right of the left edge and 19 px above the bottom edge. Clicking Ok (not Cancel) keeps
+    // the score in the game's High Scores table. ImGui only registers a click after the pointer has hovered
+    // the button for a few frames, so the pointer moves first and then presses.
+    let hsWin = 0;
+    function hsStruct() {
+      const ab = w.__inst.exports.memory.buffer, u8 = new Uint8Array(ab), i32 = new Int32Array(ab), f32 = new Float32Array(ab);
+      const isName = p => p > 0 && p < u8.length - 12 && readStr(p) === 'High Scores';
+      const valid = a => a > 0 && isName(i32[a >> 2]) && f32[(a >> 2) + 5] > 40 && f32[(a >> 2) + 5] < 3000 && f32[(a >> 2) + 6] > 40 && f32[(a >> 2) + 6] < 3000;
+      if (valid(hsWin)) return hsWin;
+      hsWin = 0;
+      // the window exists only after it has been shown once: find copies of the name, then structs pointing to them
+      const pat = [72, 105, 103, 104, 32, 83, 99, 111, 114, 101, 115, 0], names = new Set();   // "High Scores\0"
+      for (let i = 0; i < u8.length - 12; i++) {
+        if (u8[i] !== 72 || u8[i + 1] !== 105) continue;
+        let ok = true; for (let j = 2; j < 12; j++) if (u8[i + j] !== pat[j]) { ok = false; break; }
+        if (ok) names.add(i);
       }
-      if (rows < 10) return null;
-      // "Ok" is 18 px right and 151 px below the window's top-left corner (CSS px)
-      return { x: r.left + left / pxPerCss + 18, y: r.top + top / pxPerCss + 151 };
+      for (let i = 0; i < i32.length; i++) if (names.has(i32[i]) && valid(i << 2)) { hsWin = i << 2; break; }
+      return hsWin;
+    }
+    function hsOk() {   // screen point of "Ok" if the High Scores window is open, otherwise null
+      const a = hsStruct(); if (!a) return null;
+      const u8 = new Uint8Array(w.__inst.exports.memory.buffer), f32 = new Float32Array(w.__inst.exports.memory.buffer);
+      if (!u8[a + 138] && !u8[a + 139]) return null;
+      const px = f32[(a >> 2) + 3], py = f32[(a >> 2) + 4], sh = f32[(a >> 2) + 6];
+      const r = cnv.getBoundingClientRect(), k = r.width / cnv.width;   // canvas px -> CSS px
+      return { x: r.left + (px + 18) * k, y: r.top + (py + sh - 19) * k };
     }
     function clickAt(x, y) {
       const c = cnv, ev = (t, target) => target.dispatchEvent(new w.MouseEvent(t, { clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: t === 'mouseup' ? 0 : 1, bubbles: true, cancelable: true, view: w }));
@@ -354,11 +358,8 @@
       if (restarting) return; restarting = true; B.logGame(sc); B.msg = 'Fin de partida: empezando otra…';
       await sleep(1500);   // let the High Scores window open
       for (let attempt = 0; attempt < 10 && B.on; attempt++) {
-        const ok = await findHighScores();
-        if (ok) { clickAt(ok.x, ok.y); await sleep(700); B.okClicks = (B.okClicks || 0) + 1; continue; }   // check again it closed
-        // not found (its title bar is a different colour while the window is not focused): the window opens
-        // centred in the canvas, so click where its "Ok" usually is; on the table this click does nothing
-        const r = cnv.getBoundingClientRect(); clickAt(r.left + r.width / 2 - 137, r.top + r.height / 2 + 67); await sleep(700);
+        const ok = hsOk();
+        if (ok) { clickAt(ok.x, ok.y); await sleep(800); B.okClicks = (B.okClicks || 0) + 1; continue; }   // check again it closed
         tap('F2'); await sleep(2000);
         if (score() === 0) {
           restarting = false; B.msg = 'Nueva partida'; B.goal = []; B.restarts = (B.restarts || 0) + 1;

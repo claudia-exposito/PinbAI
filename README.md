@@ -8,7 +8,7 @@ Bot que juega y **aprende** a jugar a *3D Pinball Space Cadet* en
 - **Atrapa y apunta**: para la bola con el flipper levantado y la suelta con un retraso que decide el ángulo del tiro.
 - **Sigue las misiones**: lee de la memoria del juego el mensaje de la misión activa («Launches Left», «Re-Entries Left»…) y prioriza el tiro que la hace avanzar.
 - **Aprende**: cada decisión es un *bandido multibrazo* (UCB1) recompensado con los puntos ganados, la zona alcanzada y las bolas perdidas.
-- **Encadena partidas**: pulsa «Ok» en la ventana de récords (la puntuación queda guardada en el juego), empieza otra y comprueba que el marcador vuelve a 0.
+- **Encadena partidas**: localiza la ventana de récords leyendo su estructura de ImGui en la memoria del juego (posición y tamaño reales, sea cual sea la resolución), pulsa «Ok» para que la puntuación quede guardada, empieza otra y comprueba que el marcador vuelve a 0.
 - **Bot ON/OFF**: desactívalo para jugar tú; esas partidas no cuentan en estadísticas ni aprendizaje.
 - **Estilo de juego**: 🛡️ Supervivencia, ⚖️ Equilibrado o ⚡ Eficiencia (más puntos por tiro).
 - **Panel con 4 pestañas** debajo del juego: partida, puntuaciones, datos técnicos del bot y ayuda.
