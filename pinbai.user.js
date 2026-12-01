@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PinbAI – bot que aprende a jugar a Space Cadet Pinball
 // @namespace    https://github.com/claudia-exposito/PinbAI
-// @version      5.1
+// @version      5.2
 // @description  Juega solo a 3D Pinball Space Cadet en online-pinball.com: detecta la bola, golpea con los flippers, lee la misión activa, aprende a apuntar y muestra paneles con estadísticas y progreso.
 // @homepageURL  https://github.com/claudia-exposito/PinbAI
 // @match        https://online-pinball.com/games/pinball/SpaceCadetPinball.html*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '5.1';
+  const VERSION = '5.2';
   const REPO = 'https://github.com/claudia-exposito/PinbAI';
   const w = window;
   if (w.__scpbBot) return; w.__scpbBot = true;
@@ -52,7 +52,12 @@
     w.__key = key;
     const gl = w.Module.canvas.getContext('webgl');
     const od = gl.drawArrays; w.__dc = 0;
-    gl.drawArrays = function () { const r = od.apply(gl, arguments); w.__dc++; if (w.__hook) { try { w.__hook(gl); } catch (e) { w.__err = String(e); } } return r; };
+    gl.drawArrays = function () {
+      const r = od.apply(gl, arguments); w.__dc++;
+      if (w.__hook) { try { w.__hook(gl); } catch (e) { w.__err = String(e); } }
+      if (w.__capture) { try { w.__capture(gl); } catch (e) { w.__capture = null; } }
+      return r;
+    };
     // keep playing when the window loses focus, and un-pause now
     for (const h of w.JSEvents.eventHandlers.filter(h => h.eventTypeString === 'blur')) h.target.removeEventListener('blur', h.eventListenerFunc, h.useCapture);
     w.JSEvents.eventHandlers = w.JSEvents.eventHandlers.filter(h => h.eventTypeString !== 'blur');
@@ -146,28 +151,40 @@
     // current game
     let G = null;
     const RANKS = ['Cadet', 'Ensign', 'Lieutenant', 'Captain', 'Lt Commander', 'Commander', 'Commodore', 'Admiral', 'Fleet Admiral'];
-    const newGame = () => { G = { start: RD(), shots: 0, goalShots: 0, goalHits: 0, rewards: 0, rN: 0, drains: 0, rankIdx: 0 }; B.rank = RANKS[0]; };
+    // tainted = the bot was switched off at some point, so the game is not the bot's and is not logged
+    const newGame = () => { G = { start: RD(), gameMs: 0, shots: 0, goalShots: 0, goalHits: 0, rewards: 0, rN: 0, drains: 0, rankIdx: 0, tainted: !B.on }; B.rank = RANKS[0]; };
     newGame();
     B.logGame = sc => {
       if (!(sc > 0) || sc === S.lastLogged) return;
       S.lastLogged = sc;
-      S.games.push({ s: sc, t: new Date().toISOString(), dur: Math.round((RD() - G.start) / 1000), shots: G.shots,
-        prec: G.goalShots ? Math.round(100 * G.goalHits / G.goalShots) : null, r: G.rN ? +(G.rewards / G.rN).toFixed(2) : null, rank: B.rank, spd: spd() });
+      if (G.tainted) { newGame(); return; }
+      const gmin = G.gameMs / 60000;
+      S.games.push({ s: sc, t: new Date().toISOString(), dur: Math.round(G.gameMs / 1000), ppm: gmin > 0.2 ? Math.round(sc / gmin) : null,
+        shots: G.shots, prec: G.goalShots ? Math.round(100 * G.goalHits / G.goalShots) : null,
+        r: G.rN ? +(G.rewards / G.rN).toFixed(2) : null, rank: B.rank, spd: spd(), style: S.cfg.style });
       if (S.games.length > 500) S.games.splice(0, S.games.length - 500);
       save(); newGame();
     };
 
+    // play style = how each shot is rewarded (lets the user steer what the bot optimises)
+    S.cfg = Object.assign({ style: 'equilibrado' }, S.cfg || {});
+    const STYLES = {
+      supervivencia: { pts: 0.3, up: 0.6, goal: 2, drain: 3 },    // keep the ball alive above all
+      equilibrado: { pts: 0.5, up: 0.4, goal: 4, drain: 1.5 },     // missions + points + survival
+      eficiencia: { pts: 1.0, up: 0.2, goal: 3, drain: 1 },        // most points per shot / per minute
+    };
     const pending = [];
     function reward(p, drained) {
+      const K = STYLES[S.cfg.style] || STYLES.equilibrado;
       const gained = score() - p.s0;
-      let r = Math.log10(1 + Math.max(0, gained)) / 2;
-      if (p.minY < 300) r += 0.4;
+      let r = K.pts * Math.log10(1 + Math.max(0, gained));
+      if (p.minY < 300) r += K.up;
       let hitGoal = false;
       for (const id of p.zones) {
-        if (p.goal.includes(id)) { r += 4; hitGoal = true; }
+        if (p.goal.includes(id)) { r += K.goal; hitGoal = true; }
         else r += ZONES.find(z => z.id === id).bonus * (p.goal.length ? 0.5 : 1);
       }
-      if (drained) r -= 1.5;
+      if (drained) r -= K.drain;
       if (p.goal.length && p.flip) {
         const g = p.goal.join('+'); const a = S.acc[g] || (S.acc[g] = { s: 0, h: 0 }); a.s++; if (hitGoal) a.h++;
         G.goalShots++; if (hitGoal) G.goalHits++;
@@ -190,7 +207,7 @@
         B.msg = clean;
         if (t === lastMsg && RD() - lastMsgT < 1500) return;   // same message shown in two slots
         lastMsg = t; lastMsgT = RD();
-        for (const [id, re] of EVENTS) if (re.test(t)) { S.tot.ev[id] = (S.tot.ev[id] || 0) + 1; dirty = true; }
+        if (B.on) for (const [id, re] of EVENTS) if (re.test(t)) { S.tot.ev[id] = (S.tot.ev[id] || 0) + 1; dirty = true; }
         // the queue holds templates ("Promotion to %s"), so the rank is followed by counting promotions
         if (/Promotion to/.test(t)) G.rankIdx = Math.min(RANKS.length - 1, G.rankIdx + 1);
         if (/Demotion to/.test(t)) G.rankIdx = Math.max(0, G.rankIdx - 1);
@@ -295,32 +312,62 @@
     w.__hook = B.on ? hookFn : null;
 
     // ---------- new game after Game Over ----------
-    // With a record the game opens a "High Scores" window that blocks F2. Close it (Esc + click "Ok"),
-    // press F2 and check that the score really went back to 0; otherwise try again.
-    function clickOk() {
-      const c = w.Module.canvas, r = c.getBoundingClientRect();
-      const x = r.left + r.width * 0.301, y = r.top + r.height * 0.650;
-      const ev = (t, target) => target.dispatchEvent(new w.MouseEvent(t, { clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: t === 'mouseup' ? 0 : 1, bubbles: true, cancelable: true, view: w }));
-      ev('mousemove', c); setTimeout(() => ev('mousemove', c), 60);
-      setTimeout(() => ev('mousedown', c), 140); setTimeout(() => ev('mouseup', w.document), 240);
+    // With a record the game opens a "High Scores" window (ImGui) that blocks F2. Its position is not fixed,
+    // so the bot captures a frame, finds the window's blue title bar and clicks "Ok" relative to it (Ok keeps
+    // the record in the game's table; Cancel would drop it). Then F2, and it checks that the score went back
+    // to 0. ImGui only registers a click after the pointer has hovered the button for a few frames.
+    function captureFrame() {   // full frame read after the last draw call of the next ~60 ms
+      return new Promise(res => {
+        const c = cnv, buf2 = new Uint8Array(c.width * c.height * 4), t0 = RP();
+        w.__capture = gl2 => { gl2.readPixels(0, 0, c.width, c.height, gl2.RGBA, gl2.UNSIGNED_BYTE, buf2); if (RP() - t0 > 60) { w.__capture = null; res({ buf: buf2, W: c.width, H: c.height }); } };
+        setTimeout(() => { if (w.__capture) { w.__capture = null; res(null); } }, 1500);
+      });
     }
+    async function findHighScores() {
+      const f = await captureFrame(); if (!f) return null;
+      const { buf: b, W: FW, H: FH } = f, r = cnv.getBoundingClientRect(), pxPerCss = FW / r.width;
+      const minLen = 200 * pxPerCss, maxLen = 420 * pxPerCss;
+      let top = -1, left = -1, rows = 0;
+      for (let y = 0; y < FH; y++) {
+        let s = -1, found = -1;
+        for (let x = 0; x <= FW; x++) {
+          // title bar colour of the window ≈ rgb(76, 92, 125)
+          const i = ((FH - 1 - y) * FW + x) * 4, blue = x < FW && Math.abs(b[i] - 76) < 22 && Math.abs(b[i + 1] - 92) < 22 && Math.abs(b[i + 2] - 125) < 22;
+          if (blue && s < 0) s = x;
+          if (!blue && s >= 0) { if (x - s >= minLen && x - s <= maxLen) { found = s; break; } s = -1; }
+        }
+        if (found >= 0 && (rows === 0 || Math.abs(found - left) <= 2)) { if (rows === 0) { top = y; left = found; } rows++; if (rows >= 10) break; }
+        else if (found < 0 && rows > 0 && rows < 10) rows = 0;
+      }
+      if (rows < 10) return null;
+      // "Ok" is 18 px right and 151 px below the window's top-left corner (CSS px)
+      return { x: r.left + left / pxPerCss + 18, y: r.top + top / pxPerCss + 151 };
+    }
+    function clickAt(x, y) {
+      const c = cnv, ev = (t, target) => target.dispatchEvent(new w.MouseEvent(t, { clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: t === 'mouseup' ? 0 : 1, bubbles: true, cancelable: true, view: w }));
+      for (let i = 0; i < 4; i++) setTimeout(() => ev('mousemove', c), i * 50);
+      setTimeout(() => ev('mousedown', c), 230); setTimeout(() => ev('mouseup', w.document), 350);
+    }
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
     let restarting = false;
-    function restartGame(sc) {
+    async function restartGame(sc) {
       if (restarting) return; restarting = true; B.logGame(sc); B.msg = 'Fin de partida: empezando otra…';
-      let attempt = 0;
-      const step = () => {
-        attempt++;
-        tap('Escape'); setTimeout(clickOk, 300); setTimeout(() => tap('F2'), 900);
-        setTimeout(() => {
-          if (score() === 0) {
-            restarting = false; B.msg = 'Nueva partida'; B.goal = []; B.restarts = (B.restarts || 0) + 1;
-            lastBall = ballNo(); scoreT = RD(); tries = 0;
-          } else if (attempt < 6) step();
-          else { restarting = false; scoreT = RD(); }   // give up for now; the stall check will call again
-        }, 2500);
-      };
-      step();
+      await sleep(1500);   // let the High Scores window open
+      for (let attempt = 0; attempt < 10 && B.on; attempt++) {
+        const ok = await findHighScores();
+        if (ok) { clickAt(ok.x, ok.y); await sleep(700); B.okClicks = (B.okClicks || 0) + 1; continue; }   // check again it closed
+        // not found (its title bar is a different colour while the window is not focused): the window opens
+        // centred in the canvas, so click where its "Ok" usually is; on the table this click does nothing
+        const r = cnv.getBoundingClientRect(); clickAt(r.left + r.width / 2 - 137, r.top + r.height / 2 + 67); await sleep(700);
+        tap('F2'); await sleep(2000);
+        if (score() === 0) {
+          restarting = false; B.msg = 'Nueva partida'; B.goal = []; B.restarts = (B.restarts || 0) + 1;
+          lastBall = ballNo(); scoreT = RD(); tries = 0; return;
+        }
+      }
+      restarting = false; B.restartFails = (B.restartFails || 0) + 1; scoreT = RD();   // the stall check calls again
     }
+    // only these end-of-game messages trigger a restart (a ball held by a kicker must not end the game)
     const OVER = /Game Over|F2 Starts New Game|Player 1's Score|3D Pinball/;
 
     // launcher, drains, game over, play time
@@ -328,9 +375,10 @@
     setInterval(() => {
       const now = RD(), dt = now - lastTick; lastTick = now;
       const paused = w.__dc === lastDc; lastDc = w.__dc;
-      if (paused || !B.on) { scoreT = now; return; }
-      S.tot.playMs += dt;
+      if (paused) { scoreT = now; return; }
       const bn = ballNo(), sc = score();
+      if (!B.on) { scoreT = now; lastBall = bn; lastSc = sc; G.tainted = true; return; }   // human play is not counted
+      S.tot.playMs += dt; G.gameMs += dt * spd();
       if (bn !== lastBall) {
         if (bn > lastBall) { pending.forEach(p => reward(p, true)); pending.length = 0; B.drains++; S.tot.drains++; G.drains++; }
         lastBall = bn; B.mode = 'idle'; press('L', false); press('R', false);
@@ -339,8 +387,9 @@
       if (launching || restarting) return;
       if (now - scoreT > 5000) {
         // game over: frozen score > 0 with an end-of-game message, or plunging does nothing
-        if (sc > 0 && (OVER.test(B.msg) || tries >= 3)) { restartGame(sc); return; }
-        if (tries >= 3) { tries = 0; scoreT = now; tap('F2'); return; }
+        if (sc > 0 && OVER.test(B.msg)) { restartGame(sc); return; }
+        if (sc === 0 && tries >= 3) { tries = 0; scoreT = now; tap('F2'); return; }   // idle screen: start a game
+        if (tries >= 6) { tries = 0; scoreT = now; return; }   // ball held somewhere: just wait
         tries++; launching = true; const k = 'plunge'; if (!S.b[k]) S.b[k] = ARMS.plunge.map(() => ({ n: 0, r: 0 }));
         const i = pick(k); key(' ', 'keydown');
         setTimeout(() => { key(' ', 'keyup'); B.launches++; S.tot.launches++; launching = false; scoreT = RD(); track([[k, i]], false); }, ARMS.plunge[i] / spd());
@@ -350,7 +399,13 @@
     w.__setSpeed(+localStorage.getItem('scpb_speed') || 1);
     return {
       B, S, ZONES, ARMS, score, ballNo, spd, bestIdx, val, ak,
-      setOn(on) { B.on = on; localStorage.setItem('scpb_on', on ? '1' : '0'); w.__hook = on ? hookFn : null; if (!on) { press('L', false); press('R', false); } },
+      setOn(on) {
+        B.on = on; localStorage.setItem('scpb_on', on ? '1' : '0'); w.__hook = on ? hookFn : null;
+        if (!on) { press('L', false); press('R', false); pending.length = 0; B.mode = 'idle'; G.tainted = true; }
+        else if (score() === 0) G.tainted = false;   // switched on before the game started: it counts
+      },
+      setStyle(s) { if (STYLES[s]) { S.cfg.style = s; save(); } },
+      STYLES,
       setSpeed(s) { w.__setSpeed(s); localStorage.setItem('scpb_speed', s); },
       reset() { localStorage.removeItem(LS); location.reload(); },
       // ---- export / import of everything learned ----
@@ -378,6 +433,7 @@
         }
         S.tot = Object.assign({ shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, playMs: 0, decisions: 0, explore: 0, ev: {} }, S.tot || {});
         for (const z of ZONES) S.hits[z.id] = S.hits[z.id] || 0;
+        S.cfg = Object.assign({ style: 'equilibrado' }, S.cfg || {});
         save();
       },
     };
@@ -405,13 +461,14 @@
 
     const css = `
 #pinbai{--line:#24305a;--txt:#e6ecff;--mut:#8d9bc7;--acc:#5cf2c4;--acc2:#7aa2ff;--bad:#ff6b8b;
-  font:13px/1.45 system-ui,Segoe UI,Roboto,sans-serif;color:var(--txt);margin:16px 0;
+  font:13px/1.45 system-ui,Segoe UI,Roboto,sans-serif;color:var(--txt);margin:16px 0;text-align:left;
   background:linear-gradient(180deg,#141d3a,#0d1429);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 28px #0007;overflow:hidden}
+#pinbai *{box-sizing:border-box}
 #pinbai.ov{position:fixed;right:8px;bottom:8px;z-index:99999;width:380px;max-height:92vh;overflow:auto;margin:0}
 #pinbai .top{display:grid;grid-template-columns:1fr auto;align-items:center;row-gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:#0b1226}
-#pinbai #pb-status{justify-self:end}
 #pinbai .logo{font-size:20px;font-weight:800;background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;color:transparent}
 #pinbai .ver{font-size:11px;color:var(--mut);margin-left:4px}
+#pinbai #pb-status{justify-self:end;display:flex;align-items:center;gap:8px}
 #pinbai .tabs{grid-column:1/-1;grid-row:2;display:flex;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 #pinbai .tabs::-webkit-scrollbar{display:none}
 #pinbai .tab{flex:1 0 auto;white-space:nowrap;text-align:center;background:transparent;border:1px solid transparent;color:var(--mut);border-radius:10px;padding:6px 10px;font:600 13px system-ui;cursor:pointer}
@@ -420,9 +477,12 @@
 #pinbai .body{padding:14px}
 #pinbai .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start}
 #pinbai .box{background:#0f1630;border:1px solid var(--line);border-radius:12px;padding:12px}
+#pinbai .full{grid-column:1/-1}
 #pinbai h4{margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);font-weight:700}
-#pinbai .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);font-size:12px;background:#0b1226;color:var(--txt);cursor:pointer}
-#pinbai .dot{width:8px;height:8px;border-radius:50%;background:var(--bad)} #pinbai .on .dot{background:var(--acc);box-shadow:0 0 8px var(--acc)}
+#pinbai .switch{display:inline-flex;align-items:center;gap:8px;padding:4px 12px 4px 4px;border-radius:99px;border:1px solid var(--line);background:#0b1226;color:var(--txt);cursor:pointer;font:700 12px system-ui}
+#pinbai .switch i{width:34px;height:20px;border-radius:99px;background:#3a2233;position:relative;transition:.2s}
+#pinbai .switch i:after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--bad);transition:.2s}
+#pinbai .switch.on i{background:#173d35} #pinbai .switch.on i:after{left:16px;background:var(--acc);box-shadow:0 0 8px var(--acc)}
 #pinbai .score{font:800 36px/1.1 ui-monospace,Consolas,monospace;color:#fff;text-shadow:0 0 18px #5cf2c455}
 #pinbai .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap} #pinbai .sp{justify-content:space-between}
 #pinbai button.b{background:#0b1226;color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;font:600 12px system-ui}
@@ -437,24 +497,26 @@
 #pinbai .bar{height:8px;background:#0b1226;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
 #pinbai .bar span{display:block;height:100%;background:linear-gradient(90deg,var(--acc2),var(--acc))}
 #pinbai table{width:100%;border-collapse:collapse;font-size:12px}
-#pinbai td,#pinbai th{padding:4px 6px;border-bottom:1px solid #1b2547;text-align:left} #pinbai th{color:var(--mut);font-weight:600}
+#pinbai td,#pinbai th{padding:4px 6px;border-bottom:1px solid #1b2547;text-align:left;vertical-align:top} #pinbai th{color:var(--mut);font-weight:600}
 #pinbai .num{text-align:right;font-variant-numeric:tabular-nums}
 #pinbai .medal{display:flex;justify-content:space-between;padding:4px 0;font-variant-numeric:tabular-nums}
 #pinbai .mut{color:var(--mut)} #pinbai .good{color:var(--acc)} #pinbai .bad{color:var(--bad)}
-#pinbai dl{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 18px}
-#pinbai dt{font-weight:700;color:var(--acc);margin-top:6px} #pinbai dd{margin:2px 0 0;color:#c8d2f0}
+#pinbai .gl td:first-child{width:34%;font-weight:700;color:var(--acc);white-space:nowrap}
+#pinbai .gl td{color:#c8d2f0;padding:6px}
 #pinbai a{color:var(--acc2)}
 #pinbai .split{display:flex;height:10px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
 #pinbai .split .l{background:var(--acc2)} #pinbai .split .r{background:var(--acc)}
 #pinbai .note{font-size:12px;color:var(--mut);margin-top:6px}
+#pinbai .off-banner{background:#2a1424;border:1px solid #5a2a44;color:#ffc2d4;border-radius:10px;padding:8px 10px;margin-bottom:12px}
 `;
     const st = doc.createElement('style'); st.id = 'pinbai-style'; st.textContent = css; doc.head.appendChild(st);
-    const TABS = [['juego', '🎮 Partida'], ['stats', '📊 Estadísticas'], ['train', '🏆 Marcador'], ['help', '❓ Ayuda']];
-    let tab = localStorage.getItem('pinbai_tab') || 'juego';
+    const TABS = [['juego', '🎮 Partida'], ['scores', '🏆 Puntuaciones'], ['bot', '🧠 Bot'], ['help', '❓ Ayuda']];
+    let tab = localStorage.getItem('pinbai_tab') || 'juego'; if (!TABS.some(t => t[0] === tab)) tab = 'juego';
     const root = doc.createElement('section'); root.id = 'pinbai'; if (overlay) root.className = 'ov';
     root.innerHTML = `<div class="top"><div><span class="logo">PinbAI</span><span class="ver">v${VERSION}</span></div>
-      <nav class="tabs">${TABS.map(([id, l]) => `<button class="tab" data-tab="${id}">${l}</button>`).join('')}</nav>
-      <span id="pb-status"></span></div><div class="body" id="pb-body"></div>
+      <span id="pb-status"></span>
+      <nav class="tabs">${TABS.map(([id, l]) => `<button class="tab" data-tab="${id}">${l}</button>`).join('')}</nav></div>
+      <div class="body" id="pb-body"></div>
       <input type="file" id="pb-file" accept=".json,application/json" style="display:none">`;
     if (host) host.after(root); else doc.body.appendChild(root);
     const $ = id => root.querySelector('#' + id);
@@ -465,25 +527,24 @@
     function exportLearning() {
       const blob = new Blob([JSON.stringify(api.exportData(), null, 1)], { type: 'application/json' });
       const a = doc.createElement('a'); a.href = URL.createObjectURL(blob);
-      a.download = `pinbai-aprendizaje-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `pinbai-${String(S.games.length).padStart(4, '0')}-aprendizaje-${new Date().toISOString().slice(0, 10)}.json`;
       doc.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       flash('Aprendizaje exportado.');
     }
     let importMode = 'merge';
     $('pb-file').addEventListener('change', async e => {
       const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-      try {
-        api.importData(JSON.parse(await f.text()), importMode);
-        flash(importMode === 'merge' ? `Importado y combinado: ${f.name}` : `Importado (reemplazado): ${f.name}`);
-      } catch (err) { flash('No se pudo importar: ' + err.message); }
+      try { api.importData(JSON.parse(await f.text()), importMode); flash(importMode === 'merge' ? `Importado y combinado: ${f.name}` : `Importado (reemplazado): ${f.name}`); }
+      catch (err) { flash('No se pudo importar: ' + err.message); }
     });
 
     root.addEventListener('click', e => {
       const t = e.target.closest('[data-tab]'); if (t) { tab = t.dataset.tab; localStorage.setItem('pinbai_tab', tab); render(); return; }
       const b = e.target.closest('button'); if (!b) return;
       const a = b.dataset.act;
-      if (a === 'on') api.setOn(!B.on);
+      if (a === 'on') { api.setOn(!B.on); flash(B.on ? 'Bot activado' : 'Bot desactivado: puedes jugar tú (no cuenta en las estadísticas)'); }
       else if (a === 'spd') api.setSpeed(+b.dataset.v);
+      else if (a === 'style') { api.setStyle(b.dataset.v); flash('Estilo: ' + b.textContent); }
       else if (a === 'export') exportLearning();
       else if (a === 'import-merge' || a === 'import-replace') {
         importMode = a === 'import-merge' ? 'merge' : 'replace';
@@ -499,26 +560,30 @@
     const goalIcon = { rampa: '🚀', hiper: '🌀', orbita: '🕳️', booster: '🎯', reentrada: '🛰️', bumpers: '💥' };
     const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     const dur = ms => { const s = Math.round(ms / 1000), h = s / 3600 | 0, m = (s % 3600) / 60 | 0; return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`; };
-    function spark(vals, wdt = 600, hgt = 70) {
+    const avgOf = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : null;
+    const STYLE_INFO = { supervivencia: '🛡️ Supervivencia', equilibrado: '⚖️ Equilibrado', eficiencia: '⚡ Eficiencia' };
+    function spark(vals, wdt = 600, hgt = 80) {
       if (vals.length < 2) return '<div class="mut">Aún no hay suficientes partidas.</div>';
       const mx = Math.max(...vals), mn = Math.min(...vals, 0), sx = wdt / (vals.length - 1), sy = v => hgt - 4 - (v - mn) / ((mx - mn) || 1) * (hgt - 8);
       const line = arr => arr.map((v, i) => `${(i * sx).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
-      const ma = vals.map((_, i) => { const a = vals.slice(Math.max(0, i - 4), i + 1); return a.reduce((p, c) => p + c, 0) / a.length; });
+      const ma = vals.map((_, i) => avgOf(vals.slice(Math.max(0, i - 4), i + 1)));
       return `<svg viewBox="0 0 ${wdt} ${hgt}" width="100%" height="${hgt}" preserveAspectRatio="none">
         <polyline points="${line(vals)}" fill="none" stroke="#5cf2c4" stroke-opacity=".45" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
         <polyline points="${line(ma)}" fill="none" stroke="#7aa2ff" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
     }
+    const offBanner = () => B.on ? '' : `<div class="off-banner">🤖 Bot desactivado: el juego es tuyo (Z, / y Espacio). Esta partida no cuenta en las estadísticas ni en el aprendizaje.</div>`;
 
+    // ---- 🎮 live game ----
     function viewGame() {
-      const scores = S.games.map(g => g.s), top3 = [...new Set(scores)].sort((a, b) => b - a).slice(0, 3);
+      const top3 = [...new Set(S.games.map(g => g.s))].sort((a, b) => b - a).slice(0, 3);
       const g = B.goal, sp = api.spd();
-      return `<div class="grid">
+      return offBanner() + `<div class="grid">
         <div class="box"><h4>Marcador</h4>
           <div class="row sp"><div class="score">${fmt(api.score())}</div>
             <div class="num"><div class="mut">Bola</div><div style="font-size:26px;font-weight:800">${api.ballNo()}<span class="mut" style="font-size:14px">/3</span></div></div></div>
           <div class="row" style="margin-top:10px"><span class="mut">Velocidad</span>
             ${[1, 1.5, 2].map(v => `<button class="b ${sp === v ? 'sel' : ''}" data-act="spd" data-v="${v}">${v}×</button>`).join('')}
-            <span class="pill" style="margin-left:auto;cursor:default">🎖️ ${esc(B.rank)}</span></div></div>
+            <span class="b" style="margin-left:auto;cursor:default">🎖️ ${esc(B.rank)}</span></div></div>
         <div class="box"><h4>Juego</h4>
           <div class="mut" style="margin-bottom:4px">Mensaje del juego</div><div class="msg">${esc(B.msg || '—')}</div>
           <div class="mut" style="margin:10px 0 4px">Objetivo prioritario</div>
@@ -526,22 +591,52 @@
             <div><b>${g.length ? g.map(zname).join(' o ') : 'Libre'}</b><div class="mut" style="font-size:12px">${g.length ? 'La misión activa pide este tiro' : 'Sin misión concreta: cualquier zona puntúa'}</div></div></div></div>
         <div class="box"><h4>🏆 Top 3</h4>
           ${top3.length ? top3.map((s, i) => `<div class="medal"><span>${['🥇', '🥈', '🥉'][i]}</span><b>${fmt(s)}</b></div>`).join('') : '<div class="mut">Sin partidas todavía</div>'}
-          <div class="note">Partidas jugadas: ${S.games.length}</div></div>
+          <h4 style="margin-top:12px">Estilo de juego</h4>
+          <div class="row">${Object.keys(STYLE_INFO).map(k => `<button class="b ${S.cfg.style === k ? 'sel' : ''}" data-act="style" data-v="${k}">${STYLE_INFO[k]}</button>`).join('')}</div>
+          <div class="note">Qué premia el aprendizaje. Detalles en ❓ Ayuda.</div></div>
       </div>`;
     }
 
-    function viewStats() {
-      const T = S.tot, ev = T.ev, scores = S.games.map(g => g.s);
-      const sl = T.shotsL, sr = T.shotsR, stot = sl + sr || 1;
-      const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+    // ---- 🏆 scores ----
+    function viewScores() {
+      const games = S.games, scores = games.map(g => g.s), T = S.tot;
+      const half = Math.floor(scores.length / 2);
+      const early = half >= 3 ? avgOf(scores.slice(0, half)) : null, late = half >= 3 ? avgOf(scores.slice(-half)) : null;
+      const trend = early ? Math.round(100 * (late - early) / early) : null;
+      const sorted = [...scores].sort((a, b) => a - b), median = sorted.length ? sorted[sorted.length >> 1] : null;
+      const ppms = games.map(g => g.ppm).filter(Boolean);
+      const top10 = games.map((g, i) => ({ ...g, n: i + 1 })).sort((a, b) => b.s - a.s).slice(0, 10);
+      const last = games.map((g, i) => ({ ...g, n: i + 1 })).slice(-10).reverse();
+      const row = x => `<tr><td>${x.n}</td><td class="num"><b>${fmt(x.s)}</b></td><td class="num">${x.dur != null ? (x.dur / 60).toFixed(1) : '—'}</td><td class="num">${x.ppm != null ? fmt(x.ppm) : '—'}</td><td>${x.rank || '—'}</td></tr>`;
+      const head = '<tr><th>#</th><th class="num">Puntos</th><th class="num">Min</th><th class="num">Pts/min</th><th>Rango</th></tr>';
+      return offBanner() + `<div class="grid">
+        <div class="box full"><h4>Puntuación por partida <span style="color:#7aa2ff;text-transform:none;letter-spacing:0">— media móvil de 5</span></h4>
+          ${spark(scores.slice(-100))}
+          <div class="kv" style="margin-top:10px">
+            <div><i>Partidas</i><b>${games.length}</b></div><div><i>Media</i><b>${fmt(avgOf(scores))}</b></div><div><i>Mediana</i><b>${fmt(median)}</b></div>
+            <div><i>Récord</i><b>${fmt(scores.length ? Math.max(...scores) : null)}</b></div><div><i>Pts/min medio</i><b>${fmt(avgOf(ppms))}</b></div>
+            <div><i>Tendencia</i><b class="${trend > 0 ? 'good' : trend < 0 ? 'bad' : ''}">${trend == null ? '—' : (trend > 0 ? '+' : '') + trend + '%'}</b></div>
+            <div><i>Tiempo jugado</i><b style="font-size:14px">${dur(T.playMs)}</b></div><div><i>Bolas perdidas</i><b>${T.drains}</b></div>
+            <div><i>Bolas por partida</i><b>${games.length ? (T.drains / games.length).toFixed(1) : '—'}</b></div></div></div>
+        <div class="box"><h4>🏅 Top 10</h4><table>${head}${top10.map(row).join('') || '<tr><td colspan="5" class="mut">Sin partidas</td></tr>'}</table></div>
+        <div class="box"><h4>🕒 Últimas partidas</h4><table>${head}${last.map(row).join('') || '<tr><td colspan="5" class="mut">Sin partidas</td></tr>'}</table></div>
+      </div>`;
+    }
+
+    // ---- 🧠 bot: technical stats, learning and collected info ----
+    function viewBot() {
+      const T = S.tot, ev = T.ev, sl = T.shotsL, sr = T.shotsR, stot = sl + sr || 1;
       const maxHit = Math.max(1, ...ZONES.map(z => S.hits[z.id]));
-      return `<div class="grid">
-        <div class="box"><h4>General</h4><div class="kv">
-          <div><i>Partidas</i><b>${S.games.length}</b></div><div><i>Media</i><b>${fmt(avg)}</b></div><div><i>Récord</i><b>${fmt(scores.length ? Math.max(...scores) : null)}</b></div>
-          <div><i>Tiempo jugado</i><b style="font-size:14px">${dur(T.playMs)}</b></div><div><i>Bolas perdidas</i><b>${T.drains}</b></div><div><i>Lanzamientos</i><b>${T.launches}</b></div></div>
-          <div style="margin:12px 0 4px" class="row sp"><span>Tiros izquierda <b>${sl}</b></span><span>derecha <b>${sr}</b></span></div>
+      const learned = Object.values(S.b).reduce((a, arr) => a + arr.reduce((p, s) => p + s.n, 0), 0);
+      const bestVal = k => { const i = api.bestIdx(k); return i < 0 ? '—' : api.val(k, i); };
+      const goalsSeen = [[], ...Object.keys(S.acc).map(k => k.split('+'))];
+      return offBanner() + `<div class="grid">
+        <div class="box"><h4>Tiros</h4><div class="kv">
+          <div><i>Tiros</i><b>${sl + sr}</b></div><div><i>Atrapadas</i><b>${T.cradles}</b></div><div><i>Lanzamientos</i><b>${T.launches}</b></div></div>
+          <div style="margin:12px 0 4px" class="row sp"><span>Izquierda <b>${sl}</b></span><span>Derecha <b>${sr}</b></span></div>
           <div class="split"><div class="l" style="width:${100 * sl / stot}%"></div><div class="r" style="width:${100 * sr / stot}%"></div></div>
-          <div class="row sp" style="margin-top:6px"><span class="mut">Bolas atrapadas</span><b>${T.cradles}</b></div></div>
+          <h4 style="margin-top:12px">Aprendizaje</h4><div class="kv">
+          <div><i>Experiencias</i><b>${fmt(learned)}</b></div><div><i>Decisiones</i><b>${fmt(T.decisions)}</b></div><div><i>Exploración</i><b>${pct(T.explore, T.decisions)}%</b></div></div></div>
         <div class="box"><h4>Zonas alcanzadas</h4>
           <table>${ZONES.map(z => `<tr><td style="width:38%">${goalIcon[z.id]} ${z.short}</td><td><div class="bar"><span style="width:${100 * S.hits[z.id] / maxHit}%"></span></div></td><td class="num">${S.hits[z.id]}</td></tr>`).join('')}</table>
           <h4 style="margin-top:12px">Precisión por objetivo de misión</h4>
@@ -550,65 +645,69 @@
           <div><i>Misiones aceptadas</i><b>${ev.accepted || 0}</b></div><div><i>Misiones superadas</i><b>${ev.completed || 0}</b></div><div><i>Abortadas</i><b>${ev.aborted || 0}</b></div>
           <div><i>Bolas extra</i><b>${ev.extraBall || 0}</b></div><div><i>Bolas salvadas</i><b>${ev.ballSave || 0}</b></div><div><i>Ascensos</i><b>${ev.promotion || 0}</b></div>
           <div><i>Skill shots</i><b>${ev.skillShot || 0}</b></div><div><i>Jackpots</i><b>${ev.jackpot || 0}</b></div><div><i>Multibola</i><b>${ev.multiball || 0}</b></div>
-          <div><i>Tiros reflejo</i><b>${ev.reflex || 0}</b></div><div><i>Multiplicadores</i><b>${ev.multiplier || 0}</b></div><div><i>Tilts</i><b class="${ev.tilt ? 'bad' : ''}">${ev.tilt || 0}</b></div></div></div>
-      </div>`;
-    }
-
-    function viewTrain() {
-      const T = S.tot, games = S.games, scores = games.map(g => g.s), last = games.slice(-10).reverse();
-      const half = Math.floor(scores.length / 2);
-      const early = half >= 3 ? scores.slice(0, half).reduce((a, b) => a + b, 0) / half : null;
-      const late = half >= 3 ? scores.slice(-half).reduce((a, b) => a + b, 0) / half : null;
-      const trend = early ? Math.round(100 * (late - early) / early) : null;
-      const learned = Object.values(S.b).reduce((a, arr) => a + arr.reduce((p, s) => p + s.n, 0), 0);
-      const bestVal = k => { const i = api.bestIdx(k); return i < 0 ? '—' : api.val(k, i); };
-      const goalsSeen = [[], ...Object.keys(S.acc).map(k => k.split('+'))];
-      return `<div class="grid">
-        <div class="box" style="grid-column:1/-1"><h4>Puntuación por partida <span style="color:#7aa2ff;text-transform:none;letter-spacing:0">— media móvil de 5</span></h4>
-          ${spark(scores.slice(-80))}
-          <div class="kv" style="margin-top:10px">
-            <div><i>Tendencia</i><b class="${trend > 0 ? 'good' : trend < 0 ? 'bad' : ''}">${trend == null ? '—' : (trend > 0 ? '+' : '') + trend + '%'}</b></div>
-            <div><i>Experiencias</i><b>${fmt(learned)}</b></div><div><i>Exploración</i><b>${pct(T.explore, T.decisions)}%</b></div></div></div>
-        <div class="box"><h4>Últimas partidas</h4>
-          <table><tr><th>#</th><th class="num">Puntos</th><th class="num">Min</th><th class="num">Tiros</th><th class="num">Prec.</th><th>Rango</th></tr>
-          ${last.map((x, i) => `<tr><td>${games.length - i}</td><td class="num"><b>${fmt(x.s)}</b></td><td class="num">${x.dur != null ? (x.dur / 60).toFixed(1) : '—'}</td><td class="num">${x.shots ?? '—'}</td><td class="num">${x.prec != null ? x.prec + '%' : '—'}</td><td>${x.rank || '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Sin partidas todavía</td></tr>'}</table></div>
+          <div><i>Tiros reflejo</i><b>${ev.reflex || 0}</b></div><div><i>Multiplicadores</i><b>${ev.multiplier || 0}</b></div><div><i>Agujeros de gusano</i><b>${ev.wormhole || 0}</b></div>
+          <div><i>Bonus hiperespacio</i><b>${ev.hyperBonus || 0}</b></div><div><i>Bolas bloqueadas</i><b>${ev.ballLocked || 0}</b></div><div><i>Tilts</i><b class="${ev.tilt ? 'bad' : ''}">${ev.tilt || 0}</b></div></div></div>
         <div class="box"><h4>Ajustes aprendidos por objetivo</h4>
           <table><tr><th>Objetivo</th><th class="num">Anticipo I/D</th><th class="num">Apuntar I/D</th><th class="num">Atrapar I/D</th></tr>
           ${goalsSeen.map(gl => `<tr><td>${gl.length ? gl.map(zname).join('/') : 'Libre'}</td><td class="num">${bestVal(api.ak('lead', 'L', gl))}/${bestVal(api.ak('lead', 'R', gl))}</td><td class="num">${bestVal(api.ak('aim', 'L', gl))}/${bestVal(api.ak('aim', 'R', gl))}</td><td class="num">${bestVal(api.ak('catch', 'L', gl))}/${bestVal(api.ak('catch', 'R', gl))}</td></tr>`).join('')}</table>
-          <div class="row sp" style="margin-top:6px"><span class="mut">Lanzador preferido</span><b>${bestVal('plunge')} ms</b></div></div>
-        <div class="box"><h4>Aprendizaje: guardar y cargar</h4>
+          <div class="row sp" style="margin-top:6px"><span class="mut">Lanzador preferido</span><b>${bestVal('plunge')} ms</b></div>
+          <div class="row sp"><span class="mut">Reinicios de partida</span><b>${B.restarts || 0}${B.restartFails ? ` <span class="bad">(${B.restartFails} fallidos)</span>` : ''}</b></div></div>
+        <div class="box full"><h4>Aprendizaje: guardar y cargar</h4>
           <div class="row"><button class="b" data-act="export">⬇️ Exportar</button>
             <button class="b" data-act="import-merge">⬆️ Importar y combinar</button>
-            <button class="b" data-act="import-replace">⬆️ Importar y reemplazar</button></div>
-          <div class="note">Exporta un archivo .json con todo lo aprendido y el historial. «Combinar» suma la experiencia del archivo a la de este navegador (útil para entrenar en varios PC); «reemplazar» la sustituye.</div>
-          <div class="row" style="margin-top:12px"><button class="b" data-act="reset">🗑️ Reiniciar aprendizaje</button></div></div>
+            <button class="b" data-act="import-replace">⬆️ Importar y reemplazar</button>
+            <button class="b" data-act="reset" style="margin-left:auto">🗑️ Reiniciar aprendizaje</button></div>
+          <div class="note">El archivo se llama pinbai-NNNN-aprendizaje-FECHA.json (NNNN = partidas jugadas). «Combinar» suma su experiencia a la de este navegador; «reemplazar» la sustituye.</div></div>
       </div>`;
     }
 
-    const helpHTML = `<dl>
-        <dt>Objetivo prioritario</dt><dd>Zona a la que apunta el bot. Sale del mensaje de la misión activa (p. ej. «Launches Left» → rampa de lanzamiento).</dd>
-        <dt>Rampa · Hiper · Órbita · Booster · Reentrada · Bumpers</dt><dd>Zonas de la mesa que el bot reconoce cuando la bola entra subiendo. Rampa e hiperespacio aceptan y avanzan misiones; el hiperespacio repetido da bola extra.</dd>
-        <dt>Bola atrapada</dt><dd>El bot mantiene el flipper arriba para parar la bola, la suelta y dispara con un retraso aprendido: así apunta.</dd>
-        <dt>Anticipo</dt><dd>Fotogramas antes del impacto previsto en que golpea el flipper.</dd>
-        <dt>Apuntar</dt><dd>Milisegundos de espera tras soltar una bola atrapada; cambia el ángulo del tiro.</dd>
-        <dt>Atrapar</dt><dd>Velocidad máxima de la bola por debajo de la cual intenta atraparla en vez de golpear.</dd>
-        <dt>Precisión</dt><dd>Tiros que entraron en la zona que pedía la misión, entre los hechos con esa misión activa.</dd>
-        <dt>Experiencias · Exploración</dt><dd>Aprende con un algoritmo de «bandido» (UCB1): prueba opciones, puntúa el resultado (puntos, zona alcanzada, bola perdida) y se queda con lo mejor. Exploración = % de veces que prueba algo distinto de su mejor opción.</dd>
-        <dt>Tendencia</dt><dd>Media de la mitad reciente de partidas frente a la primera mitad.</dd>
-        <dt>Rango</dt><dd>Se calcula contando los ascensos («Promotion») de la partida, empezando en Cadet.</dd>
-        <dt>Velocidad</dt><dd>Acelera el reloj del juego. 2× es el máximo útil.</dd>
-        <dt>Exportar / importar</dt><dd>Guarda o carga lo aprendido en un archivo para llevarlo a otro navegador o PC.</dd>
-      </dl>
-      <div style="margin-top:14px" class="row sp"><a href="${REPO}" target="_blank" rel="noopener">⭐ github.com/claudia-exposito/PinbAI</a></div>
-      <div class="note">PinbAI v${VERSION} · creado por claudia-exposito con Claude (Anthropic).
-      3D Pinball «Space Cadet» © Cinematronics / Maxis / Microsoft · versión web servida por online-pinball.com.
-      Proyecto educativo sin afiliación con ninguno de ellos.</div>`;
+    // ---- ❓ help ----
+    const gl = rows => `<table class="gl">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+    const helpHTML = `<div class="grid">
+      <div class="box full"><h4>El panel</h4>${gl([
+        ['🤖 Bot ON/OFF', 'Activa o desactiva el bot. Desactivado puedes jugar tú; esa partida no cuenta en estadísticas ni aprendizaje.'],
+        ['Objetivo prioritario', 'Zona a la que apunta el bot. Sale del mensaje de la misión activa (p. ej. «Launches Left» → rampa de lanzamiento).'],
+        ['Velocidad', 'Acelera el reloj del juego. A partir de 2× apenas gana velocidad porque la física avanza como máximo ~30 ms por fotograma.'],
+        ['Rango', 'Se calcula contando los ascensos («Promotion») de la partida, empezando en Cadet.'],
+        ['Pts/min', 'Puntos por minuto de tiempo de juego: mide lo eficiente que es la partida.'],
+        ['Tendencia', 'Media de la mitad reciente de partidas frente a la primera mitad.']])}</div>
+      <div class="box"><h4>Zonas alcanzadas</h4>${gl([
+        ['🚀 Rampa', 'Rampa de lanzamiento (morada, centro-izquierda). Acepta la misión seleccionada y avanza «Launch Training».'],
+        ['🌀 Hiper', 'Rampa del hiperespacio (carril izquierdo). Tres seguidas levantan el poste central; la cuarta puede dar bola extra.'],
+        ['🕳️ Órbita', 'Carril exterior derecho que lleva a los agujeros de gusano. Sirve para misiones de agujeros y bolas bloqueadas.'],
+        ['🎯 Booster', 'Dianas de la derecha a media altura. Tres luces Booster dan mucho; cuentan para la misión Science.'],
+        ['🛰️ Reentrada', 'Carriles de la parte superior. Pasar por ellos avanza «Re-Entry Training».'],
+        ['💥 Bumpers', 'Bumpers de ataque bajo los carriles superiores. Golpearlos avanza «Target Practice».'],
+        ['Cómo se cuenta', 'Una zona cuenta cuando la bola entra en ella subiendo en los 2,5 s siguientes a un tiro del bot.']])}</div>
+      <div class="box"><h4>Eventos del juego</h4>${gl([
+        ['Misiones aceptadas / superadas / abortadas', 'Mensajes «Mission Accepted», «… Passed / Completed» y «Mission Aborted».'],
+        ['Bolas extra', '«Extra Ball» o bola de repetición («Replay»).'],
+        ['Bolas salvadas', '«Re-Deploy»: el juego devuelve la bola perdida al principio de la partida.'],
+        ['Ascensos', '«Promotion to …»: sube de rango al completar misiones.'],
+        ['Skill shot', 'Lanzamiento con la fuerza justa para encender las luces del raíl.'],
+        ['Jackpot · Multibola', 'Premio acumulado y modo de varias bolas (tras bloquear bolas en agujeros de gusano).'],
+        ['Tiro reflejo', 'Repetir el mismo tiro en menos de 5 s.'],
+        ['Multiplicadores', '«Field Multiplier»: multiplica los puntos del campo.'],
+        ['Bonus hiperespacio', 'Bonificación por encadenar tiros al hiperespacio.'],
+        ['Tilt', 'Mesa bloqueada por golpearla demasiado; se pierde la bola.']])}</div>
+      <div class="box full"><h4>El aprendizaje</h4>${gl([
+        ['Bola atrapada', 'Mantiene el flipper arriba para parar la bola, la suelta y dispara tras un retraso aprendido: así apunta.'],
+        ['Anticipo', 'Fotogramas antes del impacto previsto en que golpea el flipper.'],
+        ['Apuntar', 'Milisegundos de espera tras soltar una bola atrapada; cambia el punto de contacto y el ángulo.'],
+        ['Atrapar', 'Velocidad máxima de la bola por debajo de la cual intenta atraparla en vez de golpear.'],
+        ['Precisión', 'Tiros que entraron en la zona que pedía la misión, entre los hechos con esa misión activa.'],
+        ['Experiencias · exploración', 'Algoritmo de «bandido» (UCB1): prueba opciones, puntúa el resultado y se queda con lo mejor. Exploración = % de veces que prueba algo distinto de su mejor opción.'],
+        ['Estilo', '🛡️ Supervivencia castiga mucho perder la bola · ⚖️ Equilibrado mezcla misiones, puntos y supervivencia · ⚡ Eficiencia premia sobre todo los puntos de cada tiro.'],
+        ['Exportar / importar', 'Guarda o carga lo aprendido en un archivo para llevarlo a otro navegador o PC.']])}</div>
+      <div class="box full"><div class="row sp"><a href="${REPO}" target="_blank" rel="noopener">⭐ github.com/claudia-exposito/PinbAI</a><span class="mut">PinbAI v${VERSION}</span></div>
+        <div class="note">Creado por claudia-exposito con Claude (Anthropic). 3D Pinball «Space Cadet» © Cinematronics / Maxis / Microsoft · versión web servida por online-pinball.com. Proyecto educativo sin afiliación con ninguno de ellos.</div></div>
+    </div>`;
 
     function render() {
       root.querySelectorAll('.tab').forEach(b => b.classList.toggle('act', b.dataset.tab === tab));
-      const note = B.note && RD() - B.noteT < 6000 ? `<span class="mut" style="margin-right:8px">${esc(B.note)}</span>` : '';
-      setHTML($('pb-status'), `${note}<button class="pill ${B.on ? 'on' : ''}" data-act="on"><span class="dot"></span>${B.on ? 'Jugando' : 'En pausa'}</button>`);
-      setHTML($('pb-body'), tab === 'stats' ? viewStats() : tab === 'train' ? viewTrain() : tab === 'help' ? helpHTML : viewGame());
+      const note = B.note && RD() - B.noteT < 6000 ? `<span class="mut">${esc(B.note)}</span>` : '';
+      setHTML($('pb-status'), `${note}<button class="switch ${B.on ? 'on' : ''}" data-act="on" title="Activar o desactivar el bot"><i></i>Bot ${B.on ? 'ON' : 'OFF'}</button>`);
+      setHTML($('pb-body'), tab === 'scores' ? viewScores() : tab === 'bot' ? viewBot() : tab === 'help' ? helpHTML : viewGame());
     }
     render(); setInterval(render, 500);
   }
