@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PinbAI – bot que aprende a jugar a Space Cadet Pinball
 // @namespace    https://github.com/claudia-exposito/PinbAI
-// @version      5.3
+// @version      5.4
 // @description  Juega solo a 3D Pinball Space Cadet en online-pinball.com: detecta la bola, golpea con los flippers, lee la misión activa, aprende a apuntar y muestra paneles con estadísticas y progreso.
 // @homepageURL  https://github.com/claudia-exposito/PinbAI
 // @match        https://online-pinball.com/games/pinball/SpaceCadetPinball.html*
@@ -15,7 +15,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '5.3';
+  const VERSION = '5.4';
   const REPO = 'https://github.com/claudia-exposito/PinbAI';
   const w = window;
   if (w.__scpbBot) return; w.__scpbBot = true;
@@ -226,32 +226,42 @@
     const surfY = { L: x => 560 + (x - 205) * (35 / 45), R: x => 560 + (350 - x) * (35 / 42) };
     const zone = { L: [188, 270], R: [288, 368] };
 
-    // vision: moving grey/bright blob, in a 900x605 reference space scaled to the live canvas
+    // vision: moving grey/bright blob, in a 900x605 reference space.
+    // The game keeps its own aspect ratio (600x416) inside the canvas and is drawn centred, with black bars when the
+    // canvas is wider or taller than that (a narrow window gives e.g. a 472x566 canvas with the game in a band).
+    // The 900x605 reference canvas itself had thin side bars, so the reference space is mapped onto the real game
+    // rectangle of the live canvas: canvas = offset + reference * scale.
     const cnv = w.Module.canvas;
+    const ASPECT = 600 / 416, REF_GW = H * ASPECT, REF_GX = (W - REF_GW) / 2;
+    function gameGeo(CW, CH) {
+      const wide = CW / CH > ASPECT, gw = wide ? CH * ASPECT : CW, gh = wide ? CH : CW / ASPECT;
+      const gx = (CW - gw) / 2, gy = (CH - gh) / 2, s = gw / REF_GW;
+      return { s, ox: gx - REF_GX * s, oy: gy, rect: { x: Math.round(gx), y: Math.round(gy), w: Math.round(gw), h: Math.round(gh) } };
+    }
     let prev = null, lastT = 0, buf = null, geo = null;
     const hookFn = () => {
       const now = RP(); if (now - lastT < 12) return; lastT = now;
       const CW = cnv.width, CH = cnv.height;
       if (!geo || geo.CW !== CW || geo.CH !== CH) {
-        const sx = CW / W, sy = CH / H;
-        geo = { CW, CH, sx, sy, x0: Math.round(X0 * sx), y1: Math.round(Y1 * sy), rw: Math.round(RW * sx), rh: Math.round(RH * sy) };
-        buf = new Uint8Array(geo.rw * geo.rh * 4); prev = null;
+        const g = gameGeo(CW, CH), s = g.s;
+        geo = { CW, CH, sx: s, sy: s, ox: g.ox, oy: g.oy, x0: Math.round(g.ox + X0 * s), yb: Math.round(g.oy + Y1 * s), rw: Math.round(RW * s), rh: Math.round(RH * s) };
+        buf = new Uint8Array(geo.rw * geo.rh * 4); prev = null; B.rect = g.rect;
       }
-      const { sx, sy, x0, y1, rw, rh } = geo;
-      gl.readPixels(x0, CH - y1, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      const { sx, sy, ox, oy, x0, yb, rw, rh } = geo;
+      gl.readPixels(x0, CH - yb, rw, rh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       if (!prev) { prev = buf.slice(); return; }
       const flipNoise = now - B.lastFlipT < 140;
       const cell = 12, gw = Math.ceil(RW / cell) + 1, votes = new Map();
       const step = Math.max(2, Math.round(2 * sx));
       for (let r = 0; r < rh; r += step) {
-        const y = (y1 - 1 - r) / sy;
+        const y = (yb - 1 - r - oy) / sy;   // reference-space y
         for (let x = 0; x < rw; x += step) {
           const i = (r * rw + x) * 4; const R = buf[i], G2 = buf[i + 1], Bl = buf[i + 2];
           const mx = Math.max(R, G2, Bl), mn = Math.min(R, G2, Bl);
           if (mx > 110 && mx - mn < 45) {
             const d = Math.abs(R - prev[i]) + Math.abs(G2 - prev[i + 1]) + Math.abs(Bl - prev[i + 2]);
             if (d > 80) {
-              const cx = (x0 + x) / sx;
+              const cx = (x0 + x - ox) / sx;   // reference-space x
               if (flipNoise && y > 512 && cx > 195 && cx < 362) continue;
               const k2 = ((y - Y0) / cell | 0) * gw + ((cx - X0) / cell | 0); const v = votes.get(k2) || [0, 0, 0];
               v[0]++; v[1] += cx; v[2] += y; votes.set(k2, v);
