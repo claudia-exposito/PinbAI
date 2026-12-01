@@ -17,15 +17,50 @@ Bot que juega y **aprende** a jugar a *3D Pinball Space Cadet* en
 
 ¿Aprende de verdad? ¿Puede no perder nunca? → [REPORTE.md](REPORTE.md).
 
-## Instalación
+## Cómo ejecutarlo
 
-1. Instala la extensión **[Tampermonkey](https://www.tampermonkey.net/)** (Chrome, Edge, Firefox, Brave, Opera).
+Funciona en cualquier PC con un navegador de escritorio (Chrome, Edge, Firefox, Brave u Opera). Hay tres formas:
+
+| | Sin instalar nada | Arranca solo al abrir el juego | Necesita |
+|---|---|---|---|
+| **A. Consola del navegador** | ✅ | ❌ (pegarlo cada vez) | Nada |
+| **B. Marcador (bookmarklet)** | ✅ | ❌ (un clic cada vez) | Repositorio público |
+| **C. Tampermonkey** | ❌ (una extensión) | ✅ | La extensión |
+
+### A. Sin instalar nada: pegar en la consola
+
+1. Abre https://online-pinball.com/play/space-cadet-pinball/
+2. Pulsa **F12** (o `Ctrl+Mayús+J` en Chrome/Edge, `Ctrl+Mayús+K` en Firefox) y ve a la pestaña **Consola**.
+3. Abre [`pinbai-consola.js`](pinbai-consola.js), pulsa **Raw**, selecciona todo (`Ctrl+A`), copia (`Ctrl+C`),
+   pégalo en la consola y pulsa **Enter**.
+   - La primera vez Chrome/Edge avisan de pegar código: escribe `allow pasting` (o `permitir pegar`), pulsa Enter
+     y vuelve a pegar. Firefox pide escribir `allow pasting` / `permitir pegar` igual.
+4. El juego se recarga dentro de la página, el panel aparece debajo y el bot empieza a jugar.
+
+Si recargas la página hay que repetir el paso 3. Lo aprendido **no** se pierde: se guarda en el navegador.
+
+### B. Sin instalar nada: marcador de un clic
+
+> Requiere que el repositorio sea **público** (el script se descarga de jsDelivr, que sirve los ficheros de GitHub).
+
+1. Crea un marcador nuevo (`Ctrl+D` → *Más…* / *Editar*), llámalo **PinbAI** y en la URL pega:
+   ```
+   javascript:(()=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/claudia-exposito/PinbAI@main/pinbai-consola.js';document.body.appendChild(s);})()
+   ```
+2. Abre https://online-pinball.com/play/space-cadet-pinball/ y pulsa el marcador.
+
+jsDelivr guarda en caché la rama `main` unas horas: tras publicar una versión nueva puede tardar en llegar.
+
+### C. Con Tampermonkey: automático
+
+1. Instala la extensión **[Tampermonkey](https://www.tampermonkey.net/)**.
    En Chrome/Edge activa el *Modo de desarrollador* en la página de extensiones.
-2. Abre [`pinbai.user.js`](pinbai.user.js) → botón **Raw**; Tampermonkey ofrecerá instalarlo.
-   (O crea un script nuevo en Tampermonkey y pega el contenido.)
-3. Abre https://online-pinball.com/play/space-cadet-pinball/
+2. Abre [`pinbai.user.js`](pinbai.user.js) → **Raw**; Tampermonkey ofrecerá instalarlo
+   (o crea un script nuevo en Tampermonkey y pega el contenido).
+3. Abre https://online-pinball.com/play/space-cadet-pinball/ — el bot arranca solo cada vez.
 
-El panel aparece debajo del juego y el bot empieza a jugar solo.
+No uses dos métodos a la vez en la misma página. Lo aprendido se comparte entre los tres métodos en el mismo
+navegador, porque se guarda en el almacenamiento de online-pinball.com. Para llevarlo a otro PC usa **Exportar/Importar**.
 
 ## Pestañas del panel
 
@@ -56,7 +91,7 @@ En **🧠 Bot → Exportar** se descarga `pinbai-NNNN-aprendizaje-AAAA-MM-DD.jso
 - Las posiciones de memoria corresponden a la versión del juego publicada en online-pinball.com;
   si la web la actualiza, la lectura de puntuación y misiones puede dejar de funcionar.
 - La física del juego avanza como máximo ~30 ms por fotograma, así que 2× es la velocidad útil máxima.
-- Solo escritorio (necesita una extensión de scripts).
+- Solo navegadores de escritorio: en el móvil no hay consola ni extensiones de scripts.
 
 ## Créditos
 
