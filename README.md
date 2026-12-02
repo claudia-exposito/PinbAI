@@ -58,6 +58,9 @@ recién publicada puede tardar en llegar.
 
 Al recargar la página hay que volver a lanzar PinbAI. Lo aprendido **no** se pierde: se guarda en el navegador.
 
+Si la ventana del navegador es muy estrecha, la web oculta el juego y muestra «Best on Desktop — **Try Anyway**».
+Pulsa *Try Anyway* (o ensancha la ventana): mientras el juego está oculto el bot no puede verlo.
+
 ### C. Tampermonkey (sin probar, no funcional por ahora)
 
 [`pinbai.user.js`](pinbai.user.js) es el mismo bot como script de usuario. La idea es que
