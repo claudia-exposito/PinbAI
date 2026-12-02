@@ -8,6 +8,8 @@
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
+/* eslint-disable curly, no-multi-spaces, no-mixed-operators, no-sequences, no-return-assign, no-unused-expressions, no-cond-assign */
+// ^ Tampermonkey's editor runs ESLint; these are style rules only (one-line ifs, compact expressions). The code is intentionally compact.
 //
 // Runs inside the game page (also when it is the iframe of https://online-pinball.com/play/space-cadet-pinball/).
 // It must run at document-start to capture the WebAssembly instance (score, ball number and mission messages

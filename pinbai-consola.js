@@ -3,6 +3,7 @@
 // pega TODO este archivo y pulsa Enter. (Chrome/Edge pueden pedir que escribas «allow pasting» la primera vez.)
 // Recarga el juego dentro de la página e inyecta el bot antes de que arranque. Lo aprendido se guarda en el navegador.
 // Generado a partir de pinbai.user.js — no editar a mano.
+/* eslint-disable curly, no-multi-spaces, no-mixed-operators, no-sequences, no-return-assign, no-unused-expressions, no-cond-assign */
 (async () => {
   const PLAY = 'https://online-pinball.com/play/space-cadet-pinball/';
   if (!/online-pinball\.com$/.test(location.hostname) || !document.getElementById('game-frame')) {
