@@ -1,9 +1,14 @@
-// PinbAI — versión sin instalar nada.
-// Uso: abre https://online-pinball.com/play/space-cadet-pinball/ , pulsa F12 → pestaña «Consola»,
-// pega TODO este archivo y pulsa Enter. (Chrome/Edge/Opera pueden pedir que escribas «allow pasting» la primera vez.)
-// Vuelve a cargar el juego dentro de la página con el bot ya incluido, de modo que el bot siempre se engancha
-// antes de que arranque el juego. Lo aprendido se guarda en el navegador.
-// Generado a partir de pinbai.user.js — no editar a mano.
+// PinbAI — bot que aprende a jugar a 3D Pinball Space Cadet en online-pinball.com. Sin instalar nada.
+// https://github.com/claudia-exposito/PinbAI
+//
+// Dos formas de usarlo (ver README):
+//   B. Marcador: un marcador con javascript:… que descarga este archivo desde jsDelivr y lo ejecuta.
+//   A. Consola:  abre https://online-pinball.com/play/space-cadet-pinball/ , pulsa F12 → «Consola»,
+//                pega TODO este archivo y pulsa Enter (la primera vez puede pedir «allow pasting»).
+//
+// Qué hace: descarga la página del juego, inserta el bot al principio de su <head> y la carga en el marco de la web,
+// así el bot siempre se ejecuta antes que el juego. Luego confirma en la consola si el bot ha tomado el control.
+// Generado a partir de pinbai.user.js (el bot va dentro de PINBAI) — no editar a mano.
 /* eslint-disable curly, no-multi-spaces, no-mixed-operators, no-sequences, no-return-assign, no-unused-expressions, no-cond-assign */
 (async () => {
   const PLAY = 'https://online-pinball.com/play/space-cadet-pinball/';
@@ -38,8 +43,8 @@
   }, 300);
 
   // ---------- keyboard / mouse helpers ----------
-  const KM = { z: ['z', 'KeyZ', 90], '/': ['/', 'Slash', 191], ' ': [' ', 'Space', 32], x: ['x', 'KeyX', 88], '.': ['.', 'Period', 190],
-    F2: ['F2', 'F2', 113], Escape: ['Escape', 'Escape', 27] };
+  // keys the bot uses: flippers (Z and /), plunger (Space) and new game (F2). keyCode is set because the game reads it.
+  const KM = { z: ['z', 'KeyZ', 90], '/': ['/', 'Slash', 191], ' ': [' ', 'Space', 32], F2: ['F2', 'F2', 113] };
   function key(k, type) {
     const [kk, code, kc] = KM[k];
     const ev = new w.KeyboardEvent(type, { key: kk, code, bubbles: true, cancelable: true });
@@ -145,8 +150,8 @@
     const val = (k, i) => ARMS[baseOf(k)][i];
 
     const B = w.__bot = { x: 0, y: 0, vx: 0, vy: 0, seenT: 0, L: 0, R: 0, lastFlipT: 0, mode: 'idle', cradleSide: null, stillSince: 0,
-      shots: 0, shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, lastZone: '—', catchArm: {}, goal: [], msg: '—', rank: 'Cadet',
-      on: localStorage.getItem('scpb_on') !== '0', log: [] };
+      shots: 0, shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, catchArm: {}, goal: [], msg: '—', rank: 'Cadet',
+      on: localStorage.getItem('scpb_on') !== '0' };
     // current game
     let G = null;
     const RANKS = ['Cadet', 'Ensign', 'Lieutenant', 'Captain', 'Lt Commander', 'Commander', 'Commodore', 'Admiral', 'Fleet Admiral'];
@@ -211,7 +216,6 @@
         if (/Promotion to/.test(t)) G.rankIdx = Math.min(RANKS.length - 1, G.rankIdx + 1);
         if (/Demotion to/.test(t)) G.rankIdx = Math.max(0, G.rankIdx - 1);
         B.rank = RANKS[G.rankIdx];
-        B.log.unshift({ t: RD(), m: clean }); if (B.log.length > 8) B.log.pop();
       });
     }, 100);
 
@@ -285,7 +289,7 @@
         for (const p of pending) {
           p.minY = Math.min(p.minY, B.y);
           if (B.vy < 0) for (const z of ZONES)
-            if (B.x >= z.x[0] && B.x <= z.x[1] && B.y >= z.y[0] && B.y <= z.y[1] && !p.zones.has(z.id)) { p.zones.add(z.id); S.hits[z.id]++; B.lastZone = z.short; }
+            if (B.x >= z.x[0] && B.x <= z.x[1] && B.y >= z.y[0] && B.y <= z.y[1] && !p.zones.has(z.id)) { p.zones.add(z.id); S.hits[z.id]++; }
         }
       }
       for (let k = pending.length - 1; k >= 0; k--) if (t > pending[k].until) { reward(pending[k], false); pending.splice(k, 1); }
@@ -662,7 +666,7 @@
           <table><tr><th>Objetivo</th><th class="num">Anticipo I/D</th><th class="num">Apuntar I/D</th><th class="num">Atrapar I/D</th></tr>
           ${goalsSeen.map(gl => `<tr><td>${gl.length ? gl.map(zname).join('/') : 'Libre'}</td><td class="num">${bestVal(api.ak('lead', 'L', gl))}/${bestVal(api.ak('lead', 'R', gl))}</td><td class="num">${bestVal(api.ak('aim', 'L', gl))}/${bestVal(api.ak('aim', 'R', gl))}</td><td class="num">${bestVal(api.ak('catch', 'L', gl))}/${bestVal(api.ak('catch', 'R', gl))}</td></tr>`).join('')}</table>
           <div class="row sp" style="margin-top:6px"><span class="mut">Lanzador preferido</span><b>${bestVal('plunge')} ms</b></div>
-          <div class="row sp"><span class="mut">Reinicios de partida</span><b>${B.restarts || 0}${B.restartFails ? ` <span class="bad">(${B.restartFails} fallidos)</span>` : ''}</b></div></div>
+          <div class="row sp"><span class="mut">Reinicios de partida (récords guardados con «Ok»)</span><b>${B.restarts || 0} (${B.okClicks || 0})${B.restartFails ? ` <span class="bad">(${B.restartFails} fallidos)</span>` : ''}</b></div></div>
         <div class="box full"><h4>Aprendizaje: guardar y cargar</h4>
           <div class="row"><button class="b" data-act="export">⬇️ Exportar</button>
             <button class="b" data-act="import-merge">⬆️ Importar y combinar</button>

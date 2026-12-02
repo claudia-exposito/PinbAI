@@ -11,9 +11,19 @@
 /* eslint-disable curly, no-multi-spaces, no-mixed-operators, no-sequences, no-return-assign, no-unused-expressions, no-cond-assign */
 // ^ Tampermonkey's editor runs ESLint; these are style rules only (one-line ifs, compact expressions). The code is intentionally compact.
 //
-// Runs inside the game page (also when it is the iframe of https://online-pinball.com/play/space-cadet-pinball/).
-// It must run at document-start to capture the WebAssembly instance (score, ball number and mission messages
-// are read from the game's memory). When embedded, the panels are drawn in the parent page below the game.
+// PinbAI runs inside the game page (the iframe of https://online-pinball.com/play/space-cadet-pinball/).
+// It must run before the game's own scripts so it can capture the WebAssembly instance: the score, the ball number,
+// the mission messages and the High Scores window are read from the game's memory. pinbai-consola.js wraps this same
+// code in a loader that guarantees that order without any extension; that is the tested way to run it (bookmarklet
+// or browser console, see README). Installing this file directly as a Tampermonkey script is untested.
+//
+// Layout of this file
+//   setup()        hooks WebGL draw calls and keyboard input once the game is running
+//   startBot()     vision (ball tracking from pixels), flipper control, learning (UCB1 bandits), game restarts
+//   startPanels()  the tabbed panel drawn in the parent page below the game (or as an overlay)
+//
+// Memory addresses (SCORE_IDX, BALL_IDX, MSG_SLOTS) belong to the build served by online-pinball.com; if the site
+// updates the game they may need to be located again. Everything learned is stored in this browser's localStorage.
 
 (function () {
   'use strict';
@@ -40,8 +50,8 @@
   }, 300);
 
   // ---------- keyboard / mouse helpers ----------
-  const KM = { z: ['z', 'KeyZ', 90], '/': ['/', 'Slash', 191], ' ': [' ', 'Space', 32], x: ['x', 'KeyX', 88], '.': ['.', 'Period', 190],
-    F2: ['F2', 'F2', 113], Escape: ['Escape', 'Escape', 27] };
+  // keys the bot uses: flippers (Z and /), plunger (Space) and new game (F2). keyCode is set because the game reads it.
+  const KM = { z: ['z', 'KeyZ', 90], '/': ['/', 'Slash', 191], ' ': [' ', 'Space', 32], F2: ['F2', 'F2', 113] };
   function key(k, type) {
     const [kk, code, kc] = KM[k];
     const ev = new w.KeyboardEvent(type, { key: kk, code, bubbles: true, cancelable: true });
@@ -147,8 +157,8 @@
     const val = (k, i) => ARMS[baseOf(k)][i];
 
     const B = w.__bot = { x: 0, y: 0, vx: 0, vy: 0, seenT: 0, L: 0, R: 0, lastFlipT: 0, mode: 'idle', cradleSide: null, stillSince: 0,
-      shots: 0, shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, lastZone: '—', catchArm: {}, goal: [], msg: '—', rank: 'Cadet',
-      on: localStorage.getItem('scpb_on') !== '0', log: [] };
+      shots: 0, shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, catchArm: {}, goal: [], msg: '—', rank: 'Cadet',
+      on: localStorage.getItem('scpb_on') !== '0' };
     // current game
     let G = null;
     const RANKS = ['Cadet', 'Ensign', 'Lieutenant', 'Captain', 'Lt Commander', 'Commander', 'Commodore', 'Admiral', 'Fleet Admiral'];
@@ -213,7 +223,6 @@
         if (/Promotion to/.test(t)) G.rankIdx = Math.min(RANKS.length - 1, G.rankIdx + 1);
         if (/Demotion to/.test(t)) G.rankIdx = Math.max(0, G.rankIdx - 1);
         B.rank = RANKS[G.rankIdx];
-        B.log.unshift({ t: RD(), m: clean }); if (B.log.length > 8) B.log.pop();
       });
     }, 100);
 
@@ -287,7 +296,7 @@
         for (const p of pending) {
           p.minY = Math.min(p.minY, B.y);
           if (B.vy < 0) for (const z of ZONES)
-            if (B.x >= z.x[0] && B.x <= z.x[1] && B.y >= z.y[0] && B.y <= z.y[1] && !p.zones.has(z.id)) { p.zones.add(z.id); S.hits[z.id]++; B.lastZone = z.short; }
+            if (B.x >= z.x[0] && B.x <= z.x[1] && B.y >= z.y[0] && B.y <= z.y[1] && !p.zones.has(z.id)) { p.zones.add(z.id); S.hits[z.id]++; }
         }
       }
       for (let k = pending.length - 1; k >= 0; k--) if (t > pending[k].until) { reward(pending[k], false); pending.splice(k, 1); }
@@ -664,7 +673,7 @@
           <table><tr><th>Objetivo</th><th class="num">Anticipo I/D</th><th class="num">Apuntar I/D</th><th class="num">Atrapar I/D</th></tr>
           ${goalsSeen.map(gl => `<tr><td>${gl.length ? gl.map(zname).join('/') : 'Libre'}</td><td class="num">${bestVal(api.ak('lead', 'L', gl))}/${bestVal(api.ak('lead', 'R', gl))}</td><td class="num">${bestVal(api.ak('aim', 'L', gl))}/${bestVal(api.ak('aim', 'R', gl))}</td><td class="num">${bestVal(api.ak('catch', 'L', gl))}/${bestVal(api.ak('catch', 'R', gl))}</td></tr>`).join('')}</table>
           <div class="row sp" style="margin-top:6px"><span class="mut">Lanzador preferido</span><b>${bestVal('plunge')} ms</b></div>
-          <div class="row sp"><span class="mut">Reinicios de partida</span><b>${B.restarts || 0}${B.restartFails ? ` <span class="bad">(${B.restartFails} fallidos)</span>` : ''}</b></div></div>
+          <div class="row sp"><span class="mut">Reinicios de partida (récords guardados con «Ok»)</span><b>${B.restarts || 0} (${B.okClicks || 0})${B.restartFails ? ` <span class="bad">(${B.restartFails} fallidos)</span>` : ''}</b></div></div>
         <div class="box full"><h4>Aprendizaje: guardar y cargar</h4>
           <div class="row"><button class="b" data-act="export">⬇️ Exportar</button>
             <button class="b" data-act="import-merge">⬆️ Importar y combinar</button>

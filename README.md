@@ -1,72 +1,71 @@
 # PinbAI 🤖🎯
 
 Bot que juega y **aprende** a jugar a *3D Pinball Space Cadet* en
-[online-pinball.com](https://online-pinball.com/play/space-cadet-pinball/), directamente en el navegador.
+[online-pinball.com](https://online-pinball.com/play/space-cadet-pinball/), directamente en el navegador y sin instalar nada.
 
 - **Ve la bola**: lee los píxeles del juego en cada fotograma y calcula su posición y velocidad.
 - **Golpea a tiempo**: predice cuándo llegará al flipper y dispara con el anticipo aprendido.
 - **Atrapa y apunta**: para la bola con el flipper levantado y la suelta con un retraso que decide el ángulo del tiro.
 - **Sigue las misiones**: lee de la memoria del juego el mensaje de la misión activa («Launches Left», «Re-Entries Left»…) y prioriza el tiro que la hace avanzar.
 - **Aprende**: cada decisión es un *bandido multibrazo* (UCB1) recompensado con los puntos ganados, la zona alcanzada y las bolas perdidas.
-- **Encadena partidas**: localiza la ventana de récords leyendo su estructura de ImGui en la memoria del juego (posición y tamaño reales, sea cual sea la resolución), pulsa «Ok» para que la puntuación quede guardada, empieza otra y comprueba que el marcador vuelve a 0.
+- **Encadena partidas**: al terminar, pulsa «Ok» en la ventana de récords (la puntuación queda guardada en el juego) y empieza otra.
 - **Bot ON/OFF**: desactívalo para jugar tú; esas partidas no cuentan en estadísticas ni aprendizaje.
 - **Estilo de juego**: 🛡️ Supervivencia, ⚖️ Equilibrado o ⚡ Eficiencia (más puntos por tiro).
 - **Panel con 4 pestañas** debajo del juego: partida, puntuaciones, datos técnicos del bot y ayuda.
 - **Exportar / importar** lo aprendido en un `.json` (combinar o reemplazar) para llevarlo a otro PC.
-- **Velocidad 1× / 1,5× / 2×** para entrenar más rápido (2× es el máximo útil; ver [REPORTE.md](REPORTE.md)).
+- **Velocidad 1× / 1,5× / 2×** para entrenar más rápido (2× es el máximo útil).
 
 ¿Aprende de verdad? ¿Puede no perder nunca? → [REPORTE.md](REPORTE.md).
 
 ## Cómo ejecutarlo
 
-Funciona en cualquier PC con un navegador de escritorio (Chrome, Edge, Firefox, Brave u Opera). Hay tres formas:
+Navegador de escritorio (Chrome, Edge, Opera / Opera GX, Brave, Firefox). Tres formas, por orden de preferencia:
 
-| | Sin instalar nada | Arranca solo al abrir el juego | Necesita |
+| Método | Instalar algo | Cada vez que abres el juego | Estado |
 |---|---|---|---|
-| **A. Consola del navegador** | ✅ | ❌ (pegarlo cada vez) | Nada |
-| **B. Marcador (bookmarklet)** | ✅ | ❌ (un clic cada vez) | Repositorio público |
-| **C. Tampermonkey** | ❌ (una extensión) | ✅ | La extensión |
+| **B. Marcador (recomendado)** | No | Un clic en el marcador | ✅ Probado |
+| **A. Consola del navegador** | No | Pegar el script en la consola | ✅ Probado |
+| **C. Tampermonkey** | Una extensión | Nada (automático) | ⚠️ Sin probar, no funcional por ahora |
 
-### A. Sin instalar nada: pegar en la consola
+### B. Marcador de un clic (recomendado)
 
-1. Abre https://online-pinball.com/play/space-cadet-pinball/
-2. Pulsa **F12** (o `Ctrl+Mayús+J` en Chrome/Edge, `Ctrl+Mayús+K` en Firefox) y ve a la pestaña **Consola**.
-3. Abre [`pinbai-consola.js`](pinbai-consola.js), pulsa **Raw**, selecciona todo (`Ctrl+A`), copia (`Ctrl+C`),
-   pégalo en la consola y pulsa **Enter**.
-   - La primera vez Chrome/Edge avisan de pegar código: escribe `allow pasting` (o `permitir pegar`), pulsa Enter
-     y vuelve a pegar. Firefox pide escribir `allow pasting` / `permitir pegar` igual.
-4. El juego se recarga dentro de la página, el panel aparece debajo y el bot empieza a jugar.
-   En la consola verás **«PinbAI: ¡listo! El bot está jugando…»** en verde. Si sale un mensaje en rojo de PinbAI,
-   recarga la página y vuelve a pegarlo.
-
-Los avisos de la consola que no empiezan por «PinbAI» (`Permissions-Policy`, `emscripten_set_main_loop_timing`,
-`requestAnimationFrame`, `ScriptProcessorNode`) son de la propia web y del juego, salen también sin PinbAI y no
-afectan.
-
-Si recargas la página hay que repetir el paso 3. Lo aprendido **no** se pierde: se guarda en el navegador.
-
-### B. Sin instalar nada: marcador de un clic
-
-> Requiere que el repositorio sea **público** (el script se descarga de jsDelivr, que sirve los ficheros de GitHub).
-
-1. Crea un marcador nuevo (`Ctrl+D` → *Más…* / *Editar*), llámalo **PinbAI** y en la URL pega:
+1. Crea un marcador nuevo en tu navegador (`Ctrl+D`, y luego *Editar* / *Más…*), llámalo **PinbAI** y, como URL, pega:
    ```
    javascript:(()=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/claudia-exposito/PinbAI@main/pinbai-consola.js';document.body.appendChild(s);})()
    ```
-2. Abre https://online-pinball.com/play/space-cadet-pinball/ y pulsa el marcador.
+2. Abre https://online-pinball.com/play/space-cadet-pinball/
+3. Pulsa el marcador **PinbAI**. El juego se recarga dentro de la página, el panel aparece debajo y el bot empieza a jugar.
 
-jsDelivr guarda en caché la rama `main` unas horas: tras publicar una versión nueva puede tardar en llegar.
+El marcador descarga [`pinbai-consola.js`](pinbai-consola.js) desde este repositorio a través de
+[jsDelivr](https://www.jsdelivr.com/). jsDelivr guarda en caché la rama `main` durante unas horas, así que una versión
+recién publicada puede tardar en llegar.
 
-### C. Con Tampermonkey: automático
+### A. Pegar en la consola
 
-1. Instala la extensión **[Tampermonkey](https://www.tampermonkey.net/)**.
-   En Chrome/Edge activa el *Modo de desarrollador* en la página de extensiones.
-2. Abre [`pinbai.user.js`](pinbai.user.js) → **Raw**; Tampermonkey ofrecerá instalarlo
-   (o crea un script nuevo en Tampermonkey y pega el contenido).
-3. Abre https://online-pinball.com/play/space-cadet-pinball/ — el bot arranca solo cada vez.
+1. Abre https://online-pinball.com/play/space-cadet-pinball/
+2. Pulsa **F12** (o `Ctrl+Mayús+J` en Chrome/Edge/Opera, `Ctrl+Mayús+K` en Firefox) y ve a la pestaña **Consola**.
+3. Abre [`pinbai-consola.js`](pinbai-consola.js), pulsa **Raw**, selecciona todo (`Ctrl+A`), copia (`Ctrl+C`),
+   pégalo en la consola y pulsa **Enter**.
+   - La primera vez el navegador avisa de pegar código: escribe `allow pasting` (o `permitir pegar`), pulsa Enter
+     y vuelve a pegar.
 
-No uses dos métodos a la vez en la misma página. Lo aprendido se comparte entre los tres métodos en el mismo
-navegador, porque se guarda en el almacenamiento de online-pinball.com. Para llevarlo a otro PC usa **Exportar/Importar**.
+### Qué verás en la consola (métodos A y B)
+
+- **«PinbAI: ¡listo! El bot está jugando…»** en verde: todo correcto.
+- Un mensaje **en rojo que empieza por «PinbAI»**: recarga la página y vuelve a lanzarlo.
+- Los demás avisos (`Permissions-Policy`, `emscripten_set_main_loop_timing`, `requestAnimationFrame`,
+  `ScriptProcessorNode`) son de la propia web y del juego: salen también sin PinbAI y no afectan.
+
+Al recargar la página hay que volver a lanzar PinbAI. Lo aprendido **no** se pierde: se guarda en el navegador.
+
+### C. Tampermonkey (sin probar, no funcional por ahora)
+
+[`pinbai.user.js`](pinbai.user.js) es el mismo bot como script de usuario. La idea es que
+[Tampermonkey](https://www.tampermonkey.net/) lo cargue automáticamente al abrir el juego, pero **este método no está
+probado y por ahora no funciona de forma fiable**. Usa B o A.
+
+No combines varios métodos en la misma página. Lo aprendido se comparte entre ellos en el mismo navegador, porque
+se guarda en el almacenamiento de online-pinball.com. Para llevarlo a otro PC usa **Exportar / Importar**.
 
 ## Pestañas del panel
 
@@ -77,7 +76,7 @@ navegador, porque se guarda en el almacenamiento de online-pinball.com. Para lle
 | **🧠 Bot** | Tiros izquierda/derecha, bolas atrapadas, experiencias y exploración, zonas alcanzadas, precisión por objetivo, eventos del juego, ajustes aprendidos, reinicios, exportar/importar |
 | **❓ Ayuda** | Glosario del panel, de las zonas, de los eventos y del aprendizaje; créditos |
 
-El interruptor **Bot ON/OFF** está siempre arriba a la derecha.
+El interruptor **Bot ON/OFF** está siempre arriba a la derecha del panel.
 
 ## Llevar el aprendizaje a otro PC
 
@@ -85,19 +84,31 @@ En **🧠 Bot → Exportar** se descarga `pinbai-NNNN-aprendizaje-AAAA-MM-DD.jso
 - **Importar y combinar** suma esa experiencia a la que ya tenga (entrenar en varios PC a la vez).
 - **Importar y reemplazar** sustituye todo por el contenido del archivo.
 
+## Archivos
+
+| Archivo | Para qué sirve |
+|---|---|
+| [`pinbai-consola.js`](pinbai-consola.js) | Versión para el marcador y la consola: el bot más un cargador que lo mete en el juego antes de que arranque. Se genera a partir de `pinbai.user.js`. |
+| [`pinbai.user.js`](pinbai.user.js) | Código fuente del bot (formato de script de usuario). |
+| [`REPORTE.md`](REPORTE.md) | Qué aprende el modelo, sus límites y la velocidad máxima. |
+
 ## Cómo funciona
 
-- Se ejecuta en `document-start` para capturar la instancia WebAssembly del juego y leer puntuación,
-  número de bola y la cola de mensajes.
-- La detección trabaja en un espacio de referencia de 900×605 escalado al tamaño real del lienzo.
-- Lo aprendido se guarda en el `localStorage` del navegador: cada navegador entrena por su cuenta.
+- **Cargador**: descarga la página del juego, inserta el bot al principio y la carga en el marco de la web; así el
+  bot siempre se ejecuta antes que el juego y puede capturar su instancia WebAssembly.
+- **Memoria del juego**: de ahí lee la puntuación, el número de bola, la cola de mensajes (misiones y eventos) y la
+  ventana «High Scores» de ImGui (posición, tamaño y si está abierta), para pulsar «Ok» en el sitio real.
+- **Visión**: el juego conserva su proporción (600×416) y se centra en el lienzo con barras negras; el bot calcula ese
+  rectángulo y trabaja en un espacio de referencia de 900×605, sea cual sea el tamaño de la ventana.
+- **Aprendizaje**: bandidos UCB1 por decisión (anticipo, retraso al apuntar, cuándo atrapar, fuerza del lanzador),
+  separados por objetivo de misión. Se guarda en el `localStorage` del navegador.
 
 ## Limitaciones
 
 - Las posiciones de memoria corresponden a la versión del juego publicada en online-pinball.com;
   si la web la actualiza, la lectura de puntuación y misiones puede dejar de funcionar.
 - La física del juego avanza como máximo ~30 ms por fotograma, así que 2× es la velocidad útil máxima.
-- Solo navegadores de escritorio: en el móvil no hay consola ni extensiones de scripts.
+- Solo navegadores de escritorio: en el móvil no hay consola ni marcadores con código.
 
 ## Créditos
 
