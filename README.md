@@ -36,6 +36,12 @@ Funciona en cualquier PC con un navegador de escritorio (Chrome, Edge, Firefox, 
    - La primera vez Chrome/Edge avisan de pegar código: escribe `allow pasting` (o `permitir pegar`), pulsa Enter
      y vuelve a pegar. Firefox pide escribir `allow pasting` / `permitir pegar` igual.
 4. El juego se recarga dentro de la página, el panel aparece debajo y el bot empieza a jugar.
+   En la consola verás **«PinbAI: ¡listo! El bot está jugando…»** en verde. Si sale un mensaje en rojo de PinbAI,
+   recarga la página y vuelve a pegarlo.
+
+Los avisos de la consola que no empiezan por «PinbAI» (`Permissions-Policy`, `emscripten_set_main_loop_timing`,
+`requestAnimationFrame`, `ScriptProcessorNode`) son de la propia web y del juego, salen también sin PinbAI y no
+afectan.
 
 Si recargas la página hay que repetir el paso 3. Lo aprendido **no** se pierde: se guarda en el navegador.
 

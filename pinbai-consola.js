@@ -1,12 +1,15 @@
 // PinbAI — versión sin instalar nada.
 // Uso: abre https://online-pinball.com/play/space-cadet-pinball/ , pulsa F12 → pestaña «Consola»,
-// pega TODO este archivo y pulsa Enter. (Chrome/Edge pueden pedir que escribas «allow pasting» la primera vez.)
-// Recarga el juego dentro de la página e inyecta el bot antes de que arranque. Lo aprendido se guarda en el navegador.
+// pega TODO este archivo y pulsa Enter. (Chrome/Edge/Opera pueden pedir que escribas «allow pasting» la primera vez.)
+// Vuelve a cargar el juego dentro de la página con el bot ya incluido, de modo que el bot siempre se engancha
+// antes de que arranque el juego. Lo aprendido se guarda en el navegador.
 // Generado a partir de pinbai.user.js — no editar a mano.
 /* eslint-disable curly, no-multi-spaces, no-mixed-operators, no-sequences, no-return-assign, no-unused-expressions, no-cond-assign */
 (async () => {
   const PLAY = 'https://online-pinball.com/play/space-cadet-pinball/';
-  if (!/online-pinball\.com$/.test(location.hostname) || !document.getElementById('game-frame')) {
+  const say = (msg, ok = true) => console.log('%cPinbAI: ' + msg, 'font-weight:bold;color:' + (ok ? '#5cf2c4' : '#ff6b8b'));
+  const f = /online-pinball\.com$/.test(location.hostname) && document.getElementById('game-frame');
+  if (!f) {
     if (confirm('PinbAI funciona en ' + PLAY + '\n¿Abrirla ahora? Después vuelve a ejecutar el script.')) location.href = PLAY;
     return;
   }
@@ -720,18 +723,24 @@
     render(); setInterval(render, 500);
   }
   };
+  if (f.contentWindow && f.contentWindow.__api) { say('ya estaba cargado en esta página. Recarga la página si quieres cargarlo de nuevo.'); return; }
   document.getElementById('pinbai')?.remove(); document.getElementById('pinbai-style')?.remove();
-  const f = document.getElementById('game-frame'), src = f.src.split('#')[0];
-  f.src = 'about:blank'; await new Promise(r => setTimeout(r, 200)); f.src = src;
-  // inject as soon as the new game document exists, before the game's own scripts run
-  await new Promise(res => {
-    const t0 = Date.now(), t = setInterval(() => {
-      try {
-        const w = f.contentWindow;
-        if (w.location.href.includes('SpaceCadet') && !w.__scpbBot) { clearInterval(t); w.eval('(' + PINBAI.toString() + ')()'); res(true); }
-      } catch (e) { /* not ready yet */ }
-      if (Date.now() - t0 > 15000) { clearInterval(t); res(false); }
-    }, 0);
-  });
-  console.log('%cPinbAI cargado: el panel aparece debajo del juego en unos segundos.', 'color:#5cf2c4;font-weight:bold');
+  say('cargando el juego con el bot…');
+  // 1) download the game page and put the bot at the very top of its <head>, so it always runs before the game
+  const GAME = new URL('/games/pinball/SpaceCadetPinball.html', location.href).href;
+  let html = await (await fetch(GAME, { cache: 'no-store' })).text();
+  const code = '(' + PINBAI.toString() + ')()';
+  html = html.replace(/<head[^>]*>/i, m => m + '<base href="' + new URL('./', GAME).href + '"><script>' + code.replace(/<\/script/gi, '<\/script') + '<\/script>');
+  f.removeAttribute('src');
+  await new Promise(r => { f.onload = r; f.src = 'about:blank'; setTimeout(r, 1500); }); f.onload = null;
+  const d = f.contentDocument; d.open(); d.write(html); d.close();
+  // 2) check that the bot really took control
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30000) {
+    await new Promise(r => setTimeout(r, 500));
+    const w = f.contentWindow;
+    if (w && w.__api) { say('¡listo! El bot está jugando y el panel está debajo del juego.'); return; }
+  }
+  const w = f.contentWindow;
+  say('no se pudo enganchar al juego (' + (!w || !w.__scpbBot ? 'el bot no llegó a ejecutarse' : !w.__inst ? 'no se capturó el juego' : 'el juego no arrancó') + '). Recarga la página y vuelve a pegar el script.', false);
 })();
