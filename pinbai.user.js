@@ -136,7 +136,7 @@
       return k;
     }
     const bestIdx = k => { let bi = -1, bv = -1e9; (S.b[k] || []).forEach((s, i) => { if (s.n && s.r / s.n > bv) { bv = s.r / s.n; bi = i; } }); return bi; };
-    function pick(k) {   // UCB1
+    function pick(k) { // UCB1
       const st = S.b[k]; const N = st.reduce((a, s) => a + s.n, 0) + 1; let best = 0, bv = -1e9;
       st.forEach((s, i) => { const v = s.n ? s.r / s.n + Math.sqrt(Math.log(N) / s.n) : 1e9 + Math.random(); if (v > bv) { bv = v; best = i; } });
       S.tot.decisions++; if (best !== bestIdx(k)) S.tot.explore++;
@@ -168,9 +168,9 @@
     // play style = how each shot is rewarded (lets the user steer what the bot optimises)
     S.cfg = Object.assign({ style: 'equilibrado' }, S.cfg || {});
     const STYLES = {
-      supervivencia: { pts: 0.3, up: 0.6, goal: 2, drain: 3 },    // keep the ball alive above all
-      equilibrado: { pts: 0.5, up: 0.4, goal: 4, drain: 1.5 },     // missions + points + survival
-      eficiencia: { pts: 1.0, up: 0.2, goal: 3, drain: 1 },        // most points per shot / per minute
+      supervivencia: { pts: 0.3, up: 0.6, goal: 2, drain: 3 }, // keep the ball alive above all
+      equilibrado: { pts: 0.5, up: 0.4, goal: 4, drain: 1.5 }, // missions + points + survival
+      eficiencia: { pts: 1.0, up: 0.2, goal: 3, drain: 1 }, // most points per shot / per minute
     };
     const pending = [];
     function reward(p, drained) {
@@ -204,7 +204,7 @@
         const clean = t.replace(/\n/g, ' ').replace(/%l?d|%s/g, '').trim();
         for (const [re, g] of GOALS) if (re.test(t)) { B.goal = g; break; }
         B.msg = clean;
-        if (t === lastMsg && RD() - lastMsgT < 1500) return;   // same message shown in two slots
+        if (t === lastMsg && RD() - lastMsgT < 1500) return; // same message shown in two slots
         lastMsg = t; lastMsgT = RD();
         if (B.on) for (const [id, re] of EVENTS) if (re.test(t)) { S.tot.ev[id] = (S.tot.ev[id] || 0) + 1; dirty = true; }
         // the queue holds templates ("Promotion to %s"), so the rank is followed by counting promotions
@@ -254,14 +254,14 @@
       const cell = 12, gw = Math.ceil(RW / cell) + 1, votes = new Map();
       const step = Math.max(2, Math.round(2 * sx));
       for (let r = 0; r < rh; r += step) {
-        const y = (yb - 1 - r - oy) / sy;   // reference-space y
+        const y = (yb - 1 - r - oy) / sy; // reference-space y
         for (let x = 0; x < rw; x += step) {
           const i = (r * rw + x) * 4; const R = buf[i], G2 = buf[i + 1], Bl = buf[i + 2];
           const mx = Math.max(R, G2, Bl), mn = Math.min(R, G2, Bl);
           if (mx > 110 && mx - mn < 45) {
             const d = Math.abs(R - prev[i]) + Math.abs(G2 - prev[i + 1]) + Math.abs(Bl - prev[i + 2]);
             if (d > 80) {
-              const cx = (x0 + x - ox) / sx;   // reference-space x
+              const cx = (x0 + x - ox) / sx; // reference-space x
               if (flipNoise && y > 512 && cx > 195 && cx < 362) continue;
               const k2 = ((y - Y0) / cell | 0) * gw + ((cx - X0) / cell | 0); const v = votes.get(k2) || [0, 0, 0];
               v[0]++; v[1] += cx; v[2] += y; votes.set(k2, v);
@@ -340,7 +340,7 @@
       if (valid(hsWin)) return hsWin;
       hsWin = 0;
       // the window exists only after it has been shown once: find copies of the name, then structs pointing to them
-      const pat = [72, 105, 103, 104, 32, 83, 99, 111, 114, 101, 115, 0], names = new Set();   // "High Scores\0"
+      const pat = [72, 105, 103, 104, 32, 83, 99, 111, 114, 101, 115, 0], names = new Set(); // "High Scores\0"
       for (let i = 0; i < u8.length - 12; i++) {
         if (u8[i] !== 72 || u8[i + 1] !== 105) continue;
         let ok = true; for (let j = 2; j < 12; j++) if (u8[i + j] !== pat[j]) { ok = false; break; }
@@ -349,12 +349,12 @@
       for (let i = 0; i < i32.length; i++) if (names.has(i32[i]) && valid(i << 2)) { hsWin = i << 2; break; }
       return hsWin;
     }
-    function hsOk() {   // screen point of "Ok" if the High Scores window is open, otherwise null
+    function hsOk() { // screen point of "Ok" if the High Scores window is open, otherwise null
       const a = hsStruct(); if (!a) return null;
       const u8 = new Uint8Array(w.__inst.exports.memory.buffer), f32 = new Float32Array(w.__inst.exports.memory.buffer);
       if (!u8[a + 138] && !u8[a + 139]) return null;
       const px = f32[(a >> 2) + 3], py = f32[(a >> 2) + 4], sh = f32[(a >> 2) + 6];
-      const r = cnv.getBoundingClientRect(), k = r.width / cnv.width;   // canvas px -> CSS px
+      const r = cnv.getBoundingClientRect(), k = r.width / cnv.width; // canvas px -> CSS px
       return { x: r.left + (px + 18) * k, y: r.top + (py + sh - 19) * k };
     }
     function clickAt(x, y) {
@@ -366,17 +366,17 @@
     let restarting = false;
     async function restartGame(sc) {
       if (restarting) return; restarting = true; B.logGame(sc); B.msg = 'Fin de partida: empezando otra…';
-      await sleep(1500);   // let the High Scores window open
+      await sleep(1500); // let the High Scores window open
       for (let attempt = 0; attempt < 10 && B.on; attempt++) {
         const ok = hsOk();
-        if (ok) { clickAt(ok.x, ok.y); await sleep(800); B.okClicks = (B.okClicks || 0) + 1; continue; }   // check again it closed
+        if (ok) { clickAt(ok.x, ok.y); await sleep(800); B.okClicks = (B.okClicks || 0) + 1; continue; } // check again it closed
         tap('F2'); await sleep(2000);
         if (score() === 0) {
           restarting = false; B.msg = 'Nueva partida'; B.goal = []; B.restarts = (B.restarts || 0) + 1;
           lastBall = ballNo(); scoreT = RD(); tries = 0; return;
         }
       }
-      restarting = false; B.restartFails = (B.restartFails || 0) + 1; scoreT = RD();   // the stall check calls again
+      restarting = false; B.restartFails = (B.restartFails || 0) + 1; scoreT = RD(); // the stall check calls again
     }
     // only these end-of-game messages trigger a restart (a ball held by a kicker must not end the game)
     const OVER = /Game Over|F2 Starts New Game|Player 1's Score|3D Pinball/;
@@ -388,7 +388,7 @@
       const paused = w.__dc === lastDc; lastDc = w.__dc;
       if (paused) { scoreT = now; return; }
       const bn = ballNo(), sc = score();
-      if (!B.on) { scoreT = now; lastBall = bn; lastSc = sc; G.tainted = true; return; }   // human play is not counted
+      if (!B.on) { scoreT = now; lastBall = bn; lastSc = sc; G.tainted = true; return; } // human play is not counted
       S.tot.playMs += dt; G.gameMs += dt * spd();
       if (bn !== lastBall) {
         if (bn > lastBall) { pending.forEach(p => reward(p, true)); pending.length = 0; B.drains++; S.tot.drains++; G.drains++; }
@@ -399,8 +399,8 @@
       if (now - scoreT > 5000) {
         // game over: frozen score > 0 with an end-of-game message, or plunging does nothing
         if (sc > 0 && OVER.test(B.msg)) { restartGame(sc); return; }
-        if (sc === 0 && tries >= 3) { tries = 0; scoreT = now; tap('F2'); return; }   // idle screen: start a game
-        if (tries >= 6) { tries = 0; scoreT = now; return; }   // ball held somewhere: just wait
+        if (sc === 0 && tries >= 3) { tries = 0; scoreT = now; tap('F2'); return; } // idle screen: start a game
+        if (tries >= 6) { tries = 0; scoreT = now; return; } // ball held somewhere: just wait
         tries++; launching = true; const k = 'plunge'; if (!S.b[k]) S.b[k] = ARMS.plunge.map(() => ({ n: 0, r: 0 }));
         const i = pick(k); key(' ', 'keydown');
         setTimeout(() => { key(' ', 'keyup'); B.launches++; S.tot.launches++; launching = false; scoreT = RD(); track([[k, i]], false); }, ARMS.plunge[i] / spd());
@@ -413,7 +413,7 @@
       setOn(on) {
         B.on = on; localStorage.setItem('scpb_on', on ? '1' : '0'); w.__hook = on ? hookFn : null;
         if (!on) { press('L', false); press('R', false); pending.length = 0; B.mode = 'idle'; G.tainted = true; }
-        else if (score() === 0) G.tainted = false;   // switched on before the game started: it counts
+        else if (score() === 0) G.tainted = false; // switched on before the game started: it counts
       },
       setStyle(s) { if (STYLES[s]) { S.cfg.style = s; save(); } },
       STYLES,
@@ -429,7 +429,7 @@
         if (mode === 'replace') {
           for (const k of Object.keys(S)) delete S[k];
           Object.assign(S, { games: [], b: {}, hits: {}, acc: {} }, inc);
-        } else {   // merge: add up experience from both browsers
+        } else { // merge: add up experience from both browsers
           for (const [k, arr] of Object.entries(inc.b)) {
             if (!S.b[k]) { S.b[k] = arr; continue; }
             arr.forEach((s, i) => { if (S.b[k][i]) { S.b[k][i].n += s.n; S.b[k][i].r += s.r; } });
@@ -531,7 +531,7 @@
       <input type="file" id="pb-file" accept=".json,application/json" style="display:none">`;
     if (host) host.after(root); else doc.body.appendChild(root);
     const $ = id => root.querySelector('#' + id);
-    const setHTML = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } };   // keeps buttons clickable
+    const setHTML = (el, html) => { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } }; // keeps buttons clickable
     const flash = t => { B.note = t; B.noteT = RD(); };
 
     // ---- export / import ----
