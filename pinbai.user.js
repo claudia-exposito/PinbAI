@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PinbAI – bot que aprende a jugar a Space Cadet Pinball
 // @namespace    https://github.com/claudia-exposito/PinbAI
-// @version      5.4
+// @version      5.5
 // @description  Juega solo a 3D Pinball Space Cadet en online-pinball.com: detecta la bola, golpea con los flippers, lee la misión activa, aprende a apuntar y muestra paneles con estadísticas y progreso.
 // @homepageURL  https://github.com/claudia-exposito/PinbAI
 // @match        https://online-pinball.com/games/pinball/SpaceCadetPinball.html*
@@ -27,7 +27,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '5.4';
+  const VERSION = '5.5';
   const REPO = 'https://github.com/claudia-exposito/PinbAI';
   const w = window;
   if (w.__scpbBot) return; w.__scpbBot = true;
@@ -125,12 +125,24 @@
       ['tilt', /TILT/], ['ballSave', /Re-Deploy/], ['ballLocked', /Ball Locked/], ['hyperBonus', /Hyperspace Bonus\n/],
       ['reflex', /Reflex Shot/], ['multiplier', /Field Multiplier/], ['wormhole', /Wormhole/],
     ];
-    const ARMS = { lead: [0, 1, 2, 3, 4, 5], aim: [0, 50, 100, 150, 200, 260], catch: [0, 2.2, 4, 6], plunge: [350, 600, 850, 1100, 1400] };
+    // options of each learned decision. lead = ms of game time before the predicted impact (the same steps as the
+    // 0–5 "frames" of v5.4, 1 frame = 16.7 ms, so old tables keep their meaning); aim = ms to wait after a catch;
+    // catch = catch the ball if slower than this; plunge = ms the plunger is held.
+    const ARMS = { lead: [0, 17, 33, 50, 67, 83], aim: [0, 50, 100, 150, 200, 260], catch: [0, 2.2, 4, 6], plunge: [350, 600, 850, 1100, 1400] };
+    // Experience cap per option: past CAP tries the oldest results weigh less and less (sliding average), so the
+    // bot keeps adapting (new version, other PC) instead of locking onto what it learned first.
+    const CAP = 200, CAP_OLD = 50;
+    const capArm = (s, c) => { if (s.n > c) { s.r *= c / s.n; s.n = c; } };
+    const capTables = (tb, c) => { for (const arr of Object.values(tb)) arr.forEach(s => capArm(s, c)); return tb; };
 
     // ---------- persistent state (this browser) ----------
+    // S.bs[style][key] = bandit table: one learning set per play style, because each style rewards differently.
     const LS = 'scpb_bot_v4';
-    let S = JSON.parse(localStorage.getItem(LS) || 'null') || { games: [], b: {}, hits: {}, acc: {} };
-    S.acc = S.acc || {}; S.hits = S.hits || {}; S.b = S.b || {};
+    let S = JSON.parse(localStorage.getItem(LS) || 'null') || { games: [], bs: {}, hits: {}, acc: {} };
+    S.acc = S.acc || {}; S.hits = S.hits || {}; S.bs = S.bs || {};
+    // v5.4 and older kept a single table set ("b"), mostly trained in Equilibrado and partly with bugs since fixed:
+    // it becomes the Equilibrado set, capped at CAP_OLD so new games can correct it quickly.
+    if (S.b) { S.bs.equilibrado = capTables(S.b, CAP_OLD); delete S.b; }
     S.games = (S.games || []).map(g => typeof g === 'number' ? { s: g } : g)
       // older versions could log the same finished game several times in a row
       .filter((g, i, a) => !(i > 0 && !g.t && g.s === a[i - 1].s));
@@ -141,15 +153,26 @@
     setInterval(() => { if (dirty) save(); }, 3000);
 
     const baseOf = k => k.replace(/[LR]?(_.*)?$/, '');
+    // a weak prior: copy of another table's averages with at most 2 tries per option
+    const prior = arr => arr.map(s => s.n ? { n: Math.min(s.n, 2), r: s.r / s.n * Math.min(s.n, 2) } : { n: 0, r: 0 });
+    // tables of the current style; a style used for the first time starts from a weak prior of another style
+    function T() {
+      const st = (S.cfg && S.cfg.style) || 'equilibrado';
+      if (!S.bs[st]) {
+        const from = S.bs.equilibrado || Object.values(S.bs)[0] || {};
+        S.bs[st] = Object.fromEntries(Object.entries(from).map(([k, arr]) => [k, prior(arr)]));
+      }
+      return S.bs[st];
+    }
     function ak(kind, side, goal) {
-      const gen = kind + side, k = goal.length ? gen + '_' + goal.join('+') : gen;
-      if (!S.b[gen]) S.b[gen] = ARMS[kind].map(() => ({ n: 0, r: 0 }));
-      if (!S.b[k]) S.b[k] = S.b[gen].map(s => s.n ? { n: Math.min(s.n, 2), r: s.r / s.n * Math.min(s.n, 2) } : { n: 0, r: 0 });
+      const tb = T(), gen = kind + side, k = goal.length ? gen + '_' + goal.join('+') : gen;
+      if (!tb[gen]) tb[gen] = ARMS[kind].map(() => ({ n: 0, r: 0 }));
+      if (!tb[k]) tb[k] = prior(tb[gen]);
       return k;
     }
-    const bestIdx = k => { let bi = -1, bv = -1e9; (S.b[k] || []).forEach((s, i) => { if (s.n && s.r / s.n > bv) { bv = s.r / s.n; bi = i; } }); return bi; };
+    const bestIdx = k => { let bi = -1, bv = -1e9; (T()[k] || []).forEach((s, i) => { if (s.n && s.r / s.n > bv) { bv = s.r / s.n; bi = i; } }); return bi; };
     function pick(k) { // UCB1
-      const st = S.b[k]; const N = st.reduce((a, s) => a + s.n, 0) + 1; let best = 0, bv = -1e9;
+      const st = T()[k]; const N = st.reduce((a, s) => a + s.n, 0) + 1; let best = 0, bv = -1e9;
       st.forEach((s, i) => { const v = s.n ? s.r / s.n + Math.sqrt(Math.log(N) / s.n) : 1e9 + Math.random(); if (v > bv) { bv = v; best = i; } });
       S.tot.decisions++; if (best !== bestIdx(k)) S.tot.explore++;
       return best;
@@ -157,7 +180,7 @@
     const val = (k, i) => ARMS[baseOf(k)][i];
 
     const B = w.__bot = { x: 0, y: 0, vx: 0, vy: 0, seenT: 0, L: 0, R: 0, lastFlipT: 0, mode: 'idle', cradleSide: null, stillSince: 0,
-      shots: 0, shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, catchArm: {}, goal: [], msg: '—', rank: 'Cadet',
+      shots: 0, shotsL: 0, shotsR: 0, cradles: 0, launches: 0, drains: 0, catchArm: {}, goal: [], msg: '—', rank: 'Cadet', fi: 16.7,
       on: localStorage.getItem('scpb_on') !== '0' };
     // current game
     let G = null;
@@ -172,7 +195,7 @@
       const gmin = G.gameMs / 60000;
       S.games.push({ s: sc, t: new Date().toISOString(), dur: Math.round(G.gameMs / 1000), ppm: gmin > 0.2 ? Math.round(sc / gmin) : null,
         shots: G.shots, prec: G.goalShots ? Math.round(100 * G.goalHits / G.goalShots) : null,
-        r: G.rN ? +(G.rewards / G.rN).toFixed(2) : null, rank: B.rank, spd: spd(), style: S.cfg.style });
+        r: G.rN ? +(G.rewards / G.rN).toFixed(2) : null, rank: B.rank, spd: spd(), style: S.cfg.style, v: VERSION });
       if (S.games.length > 500) S.games.splice(0, S.games.length - 500);
       save(); newGame();
     };
@@ -200,7 +223,8 @@
         const g = p.goal.join('+'); const a = S.acc[g] || (S.acc[g] = { s: 0, h: 0 }); a.s++; if (hitGoal) a.h++;
         G.goalShots++; if (hitGoal) G.goalHits++;
       }
-      for (const [k, i] of p.arms) { if (i == null) continue; const s = S.b[k][i]; s.n++; s.r += r; }
+      const tb = T(); // (if the style changed meanwhile, the result goes to the new style's table)
+      for (const [k, i] of p.arms) { const s = i != null && tb[k] && tb[k][i]; if (!s) continue; s.n++; s.r += r; capArm(s, CAP); }
       G.rewards += r; G.rN++;
       dirty = true;
     }
@@ -251,7 +275,9 @@
     }
     let prev = null, lastT = 0, buf = null, geo = null;
     const hookFn = () => {
-      const now = RP(); if (now - lastT < 12) return; lastT = now;
+      const now = RP(); if (now - lastT < 12) return;
+      if (now - lastT < 200) B.fi = 0.9 * B.fi + 0.1 * (now - lastT); // real ms per frame on this PC (60 fps = 16.7)
+      lastT = now;
       const CW = cnv.width, CH = cnv.height;
       if (!geo || geo.CW !== CW || geo.CH !== CH) {
         const g = gameGeo(CW, CH), s = g.s;
@@ -325,7 +351,10 @@
         }
         if (B.vy > 0.5 && !B[s]) {
           const i = B['arm' + s];
-          if (dist / B.vy <= val(lk, i) || dist < 3) { shot(s, [[lk, i], [ck, B['carm' + s]]]); B['armK' + s] = B['carmK' + s] = null; return; }
+          // time to impact in game ms (vy is px per 16.7 game-ms) vs learned lead + extra latency of a slow PC:
+          // the bot sees the ball and the game reads the key about 1.5 frames late, so fewer fps need more lead
+          const eta = dist / B.vy * 16.7, comp = Math.max(0, B.fi - 16.7) * 1.5 * spd();
+          if (eta <= val(lk, i) + comp || dist < 3) { shot(s, [[lk, i], [ck, B['carm' + s]]]); B['armK' + s] = B['carmK' + s] = null; return; }
         }
       }
     };
@@ -400,7 +429,9 @@
       if (paused) { scoreT = now; return; }
       const bn = ballNo(), sc = score();
       if (!B.on) { scoreT = now; lastBall = bn; lastSc = sc; G.tainted = true; return; } // human play is not counted
-      S.tot.playMs += dt; G.gameMs += dt * spd();
+      // play time: at most one tick (a hidden tab delays this timer and the first tick back would count the whole
+      // absence), and not while the game-over screen / High Scores window is up
+      if (!restarting && !OVER.test(B.msg)) { const d = Math.min(dt, 1000); S.tot.playMs += d; G.gameMs += d * spd(); }
       if (bn !== lastBall) {
         if (bn > lastBall) { pending.forEach(p => reward(p, true)); pending.length = 0; B.drains++; S.tot.drains++; G.drains++; }
         lastBall = bn; B.mode = 'idle'; press('L', false); press('R', false);
@@ -412,7 +443,7 @@
         if (sc > 0 && OVER.test(B.msg)) { restartGame(sc); return; }
         if (sc === 0 && tries >= 3) { tries = 0; scoreT = now; tap('F2'); return; } // idle screen: start a game
         if (tries >= 6) { tries = 0; scoreT = now; return; } // ball held somewhere: just wait
-        tries++; launching = true; const k = 'plunge'; if (!S.b[k]) S.b[k] = ARMS.plunge.map(() => ({ n: 0, r: 0 }));
+        tries++; launching = true; const k = 'plunge'; const tb = T(); if (!tb[k]) tb[k] = ARMS.plunge.map(() => ({ n: 0, r: 0 }));
         const i = pick(k); key(' ', 'keydown');
         setTimeout(() => { key(' ', 'keyup'); B.launches++; S.tot.launches++; launching = false; scoreT = RD(); track([[k, i]], false); }, ARMS.plunge[i] / spd());
       }
@@ -420,7 +451,7 @@
 
     w.__setSpeed(+localStorage.getItem('scpb_speed') || 1);
     return {
-      B, S, ZONES, ARMS, score, ballNo, spd, bestIdx, val, ak,
+      B, S, ZONES, ARMS, score, ballNo, spd, bestIdx, val, ak, tables: T,
       setOn(on) {
         B.on = on; localStorage.setItem('scpb_on', on ? '1' : '0'); w.__hook = on ? hookFn : null;
         if (!on) { press('L', false); press('R', false); pending.length = 0; B.mode = 'idle'; G.tainted = true; }
@@ -434,16 +465,21 @@
       exportData() { return { app: 'PinbAI', version: VERSION, exported: new Date().toISOString(), data: S }; },
       importData(file, mode) {
         const d = file && file.app === 'PinbAI' && file.data;
-        if (!d || typeof d.b !== 'object' || !Array.isArray(d.games)) throw new Error('El archivo no es una exportación de PinbAI.');
+        if (!d || typeof (d.bs || d.b) !== 'object' || !Array.isArray(d.games)) throw new Error('El archivo no es una exportación de PinbAI.');
         const inc = JSON.parse(JSON.stringify(d));
+        // files from v5.4 or older carry one table set ("b"): it becomes Equilibrado, capped like a local migration
+        if (!inc.bs) { inc.bs = { equilibrado: capTables(inc.b, CAP_OLD) }; delete inc.b; }
         inc.games = inc.games.map(g => typeof g === 'number' ? { s: g } : g);
         if (mode === 'replace') {
           for (const k of Object.keys(S)) delete S[k];
-          Object.assign(S, { games: [], b: {}, hits: {}, acc: {} }, inc);
-        } else { // merge: add up experience from both browsers
-          for (const [k, arr] of Object.entries(inc.b)) {
-            if (!S.b[k]) { S.b[k] = arr; continue; }
-            arr.forEach((s, i) => { if (S.b[k][i]) { S.b[k][i].n += s.n; S.b[k][i].r += s.r; } });
+          Object.assign(S, { games: [], bs: {}, hits: {}, acc: {} }, inc);
+        } else { // merge: add up the experience of both browsers, style by style, then apply the cap again
+          for (const [st, tables] of Object.entries(inc.bs)) {
+            const mine = S.bs[st] || (S.bs[st] = {});
+            for (const [k, arr] of Object.entries(tables)) {
+              if (!mine[k]) { mine[k] = arr; continue; }
+              arr.forEach((s, i) => { const m = mine[k][i]; if (m) { m.n += s.n; m.r += s.r; capArm(m, CAP); } });
+            }
           }
           for (const [k, v] of Object.entries(inc.hits || {})) S.hits[k] = (S.hits[k] || 0) + v;
           for (const [k, a] of Object.entries(inc.acc || {})) { const m = S.acc[k] || (S.acc[k] = { s: 0, h: 0 }); m.s += a.s; m.h += a.h; }
@@ -649,7 +685,7 @@
     function viewBot() {
       const T = S.tot, ev = T.ev, sl = T.shotsL, sr = T.shotsR, stot = sl + sr || 1;
       const maxHit = Math.max(1, ...ZONES.map(z => S.hits[z.id]));
-      const learned = Object.values(S.b).reduce((a, arr) => a + arr.reduce((p, s) => p + s.n, 0), 0);
+      const learned = Object.values(api.tables()).reduce((a, arr) => a + arr.reduce((p, s) => p + s.n, 0), 0); // current style only
       const bestVal = k => { const i = api.bestIdx(k); return i < 0 ? '—' : api.val(k, i); };
       const goalsSeen = [[], ...Object.keys(S.acc).map(k => k.split('+'))];
       return offBanner() + `<div class="grid">
@@ -714,7 +750,8 @@
         ['Tilt', 'Mesa bloqueada por golpearla demasiado; se pierde la bola.']])}</div>
       <div class="box full"><h4>El aprendizaje</h4>${gl([
         ['Bola atrapada', 'Mantiene el flipper arriba para parar la bola, la suelta y dispara tras un retraso aprendido: así apunta.'],
-        ['Anticipo', 'Fotogramas antes del impacto previsto en que golpea el flipper.'],
+        ['Anticipo', 'Milisegundos (de juego) antes del impacto previsto en que golpea el flipper. En un PC con menos fps se suma solo la latencia extra medida.'],
+        ['Por estilo', 'Cada estilo de juego tiene su propio aprendizaje, porque premia cosas distintas. Un estilo nuevo arranca con una copia débil del Equilibrado. Cada opción guarda como máximo 200 pruebas: lo antiguo pesa cada vez menos y el bot sigue adaptándose.'],
         ['Apuntar', 'Milisegundos de espera tras soltar una bola atrapada; cambia el punto de contacto y el ángulo.'],
         ['Atrapar', 'Velocidad máxima de la bola por debajo de la cual intenta atraparla en vez de golpear.'],
         ['Precisión', 'Tiros que entraron en la zona que pedía la misión, entre los hechos con esa misión activa.'],
