@@ -96,6 +96,19 @@ proporcional: lo que se acelera es el paso de la física, no el número de fotog
 bola (puede atravesar obstáculos) y deja al bot menos tiempo real para reaccionar. **2× es el máximo útil**. Por
 encima apenas se gana tiempo y el juego se vuelve menos fiable.
 
+## Cambios de la v5.5 tras revisar un archivo exportado (91 partidas)
+
+El archivo era válido, pero tenía limitaciones que la v5.5 corrige:
+
+| Problema | Cambio |
+|---|---|
+| Las cuentas crecían sin límite (el lanzador llevaba 1.124 pruebas) y el bot dejaba de adaptarse; al combinar archivos se bloqueaba más | Máximo de **200 pruebas por opción**: a partir de ahí es una media deslizante y lo antiguo pesa cada vez menos. También al combinar |
+| Los estilos compartían tablas aunque premian cosas distintas | **Un aprendizaje por estilo**. Un estilo nuevo empieza con una copia débil (2 pruebas por opción) del Equilibrado |
+| El aprendizaje antiguo incluía partidas jugadas con fallos ya corregidos | Al migrar o importar datos de la v5.4 se limitan a **50 pruebas por opción** |
+| El anticipo, en fotogramas, dependía de los fps de cada PC | Anticipo en **milisegundos de juego** (mismos pasos: 0–83 ms) más la **latencia extra medida** si el PC va por debajo de 60 fps |
+| No se sabía con qué versión se jugó cada partida | Cada partida guarda la versión (`v`) |
+| Algunas partidas contaban tiempo con la pestaña oculta o en la pantalla de récords | El tiempo solo cuenta mientras se juega, como mucho 1 s por comprobación |
+
 ## Qué haría falta para aprender de verdad
 
 - **Ángulo de salida medido en vez de zonas fijas.** Registrar la dirección real de cada tiro según el punto de

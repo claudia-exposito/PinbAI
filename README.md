@@ -87,6 +87,10 @@ En **🧠 Bot → Exportar** se descarga `pinbai-NNNN-aprendizaje-AAAA-MM-DD.jso
 - **Importar y combinar** suma esa experiencia a la que ya tenga (entrenar en varios PC a la vez).
 - **Importar y reemplazar** sustituye todo por el contenido del archivo.
 
+Lo que cambia cómo juega el bot está en `bs` (una serie de tablas por estilo de juego). El resto del archivo son
+estadísticas del panel. Los archivos de la v5.4 o anteriores se pueden importar: su aprendizaje pasa al estilo
+Equilibrado y se limita a 50 pruebas por opción para que las partidas nuevas lo corrijan rápido.
+
 ## Archivos
 
 | Archivo | Para qué sirve |
@@ -104,7 +108,9 @@ En **🧠 Bot → Exportar** se descarga `pinbai-NNNN-aprendizaje-AAAA-MM-DD.jso
 - **Visión**: el juego conserva su proporción (600×416) y se centra en el lienzo con barras negras; el bot calcula ese
   rectángulo y trabaja en un espacio de referencia de 900×605, sea cual sea el tamaño de la ventana.
 - **Aprendizaje**: bandidos UCB1 por decisión (anticipo, retraso al apuntar, cuándo atrapar, fuerza del lanzador),
-  separados por objetivo de misión. Se guarda en el `localStorage` del navegador.
+  separados por objetivo de misión y por estilo de juego. Cada opción guarda como máximo 200 pruebas, así que lo
+  antiguo pesa cada vez menos y el bot sigue adaptándose. El anticipo se mide en milisegundos y se corrige solo
+  según los fps de cada PC. Se guarda en el `localStorage` del navegador.
 
 ## Limitaciones
 
