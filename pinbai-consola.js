@@ -2,8 +2,8 @@
 // https://github.com/claudia-exposito/PinbAI
 //
 // Dos formas de usarlo (ver README):
-//   B. Marcador: un marcador con javascript:… que descarga este archivo desde jsDelivr y lo ejecuta.
-//   A. Consola:  abre https://online-pinball.com/play/space-cadet-pinball/ , pulsa F12 → «Consola»,
+//   A. Marcador: un marcador con javascript:… que descarga este archivo desde jsDelivr y lo ejecuta.
+//   B. Consola:  abre https://online-pinball.com/play/space-cadet-pinball/ , pulsa F12 → «Consola»,
 //                pega TODO este archivo y pulsa Enter (la primera vez puede pedir «allow pasting»).
 //
 // Qué hace: descarga la página del juego, inserta el bot al principio de su <head> y la carga en el marco de la web,

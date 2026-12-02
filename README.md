@@ -23,11 +23,11 @@ Navegador de escritorio (Chrome, Edge, Opera / Opera GX, Brave, Firefox). Tres f
 
 | Método | Instalar algo | Cada vez que abres el juego | Estado |
 |---|---|---|---|
-| **B. Marcador (recomendado)** | No | Un clic en el marcador | ✅ Probado |
-| **A. Consola del navegador** | No | Pegar el script en la consola | ✅ Probado |
+| **A. Marcador (recomendado)** | No | Un clic en el marcador | ✅ Probado |
+| **B. Consola del navegador** | No | Pegar el script en la consola | ✅ Probado |
 | **C. Tampermonkey** | Una extensión | Nada (automático) | ⚠️ Sin probar, no funcional por ahora |
 
-### B. Marcador de un clic (recomendado)
+### A. Marcador de un clic (recomendado)
 
 1. Crea un marcador nuevo en tu navegador (`Ctrl+D`, y luego *Editar* / *Más…*), llámalo **PinbAI** y, como URL, pega:
    ```
@@ -40,7 +40,7 @@ El marcador descarga [`pinbai-consola.js`](pinbai-consola.js) desde este reposit
 [jsDelivr](https://www.jsdelivr.com/). jsDelivr guarda en caché la rama `main` durante unas horas, así que una versión
 recién publicada puede tardar en llegar.
 
-### A. Pegar en la consola
+### B. Pegar en la consola
 
 1. Abre https://online-pinball.com/play/space-cadet-pinball/
 2. Pulsa **F12** (o `Ctrl+Mayús+J` en Chrome/Edge/Opera, `Ctrl+Mayús+K` en Firefox) y ve a la pestaña **Consola**.
@@ -65,7 +65,7 @@ Pulsa *Try Anyway* (o ensancha la ventana): mientras el juego está oculto el bo
 
 [`pinbai.user.js`](pinbai.user.js) es el mismo bot como script de usuario. La idea es que
 [Tampermonkey](https://www.tampermonkey.net/) lo cargue automáticamente al abrir el juego, pero **este método no está
-probado y por ahora no funciona de forma fiable**. Usa B o A.
+probado y por ahora no funciona de forma fiable**. Usa A o B.
 
 No combines varios métodos en la misma página. Lo aprendido se comparte entre ellos en el mismo navegador, porque
 se guarda en el almacenamiento de online-pinball.com. Para llevarlo a otro PC usa **Exportar / Importar**.
