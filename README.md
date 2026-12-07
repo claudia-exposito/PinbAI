@@ -124,3 +124,5 @@ Equilibrado y se limita a 50 pruebas por opción para que las partidas nuevas lo
 Creado por **claudia-exposito** con **Claude** (Anthropic).
 *3D Pinball «Space Cadet»* © Cinematronics / Maxis / Microsoft. Versión web servida por online-pinball.com.
 Proyecto educativo sin afiliación con ninguno de ellos.
+
+☕ ¿Te gusta PinbAI? Puedes apoyar su desarrollo en [PayPal](https://www.paypal.com/paypalme/ClaudiaExpositoCorp).
