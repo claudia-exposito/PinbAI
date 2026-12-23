@@ -1,0 +1,89 @@
+﻿PinbAI - bot de 3D Pinball Space Cadet  (version 5.9.34)
+=========================================================
+
+Para jugar (botones del escritorio)
+  PinbAI - Jugar.bat             Una ventana, el bot juega a 2x.
+  PinbAI - Entrenar.bat          11 ventanas en simulacion rapida que aprenden juntas, sin sonido: 9 en cuadricula
+                                 3x3 y, a la derecha, 2 que tambien juegan y muestran el panel (arriba: puntuacion
+                                 por partida y misiones; abajo: Top 50). Con 3 o mas ventanas, siempre 2 al panel.
+  PinbAI - Entrenar de cero.bat  Igual, pero borra lo aprendido (va a la papelera) y empieza de cero.
+                                 Conserva los estilos de juego y sus pesos.
+
+Esta carpeta
+  PinbAI.ps1          El lanzador (lo usan los botones).
+  pinbai-consola.js   El bot. Windows oculta la extension: aparece como "pinbai-consola" (Archivo JavaScript).
+                      La version se ve arriba del panel del bot, junto a "PinbAI".
+  aprendizaje\        Lo aprendido:
+                        aprendizaje.json            se guarda CADA MINUTO mientras se juega
+                        copias\                     una copia cada 15 minutos (las 16 ultimas = 4 horas)
+                        historial-partidas.jsonl    TODAS las partidas, una por linea (nunca se borra)
+                                                    Al abrir, se pasa al navegador: el panel (Partida, Puntuaciones,
+                                                    Top 50) mide sobre todas desde el ultimo reinicio, sin limite.
+                        registro.txt                lo que hizo el lanzador, por si algo falla
+                        vigilante.log               ventanas colgadas, relanzadas y estado cada 10 min
+
+Como funciona
+  - Abre Edge (o Chrome) con un perfil propio, separado de tu navegador normal.
+  - La primera vez (sin aprendizaje\aprendizaje.json) el bot empieza de cero.
+  - La ventana negra del lanzador guarda el aprendizaje: dejala abierta (minimizada); se cierra sola al cerrar el
+    juego. Si el navegador se cuelga, el lanzador ya no se queda esperando: lo intenta otra vez al minuto siguiente.
+  - Numero de ventanas: edita "PinbAI - Entrenar.bat" (-Ventanas N). Una por procesador libre como mucho.
+  - Empezar de cero manda aprendizaje\aprendizaje.json a la papelera (y quedan las copias de aprendizaje\copias).
+    Para conservar tu entrenamiento, copia antes aprendizaje\aprendizaje.json a otro sitio (y si quieres
+    historial-partidas.jsonl, aunque ese no se borra). Para volver a el: panel > Bot > "Importar y reemplazar".
+  - Filtros del panel (5.9.34): Partida mide sobre 50 ... 1000, 5000, 10k, 50k, 100k, 500k, 1M o todas (grafica y
+    misiones); Puntuaciones tiene el suyo para "Todas las partidas" y "Top 50".
+  - VIGILANTE: cada 10 minutos el lanzador revisa cada ventana. Si una esta colgada (no contesta; lo confirma a los
+    30 s) o su juego no avanza, abre otra con el bot en su sitio y cierra la colgada. Si se queda sin bot, se lo pone.
+    Si no contesta el navegador entero durante 2 minutos, lo cierra y lo abre de nuevo con todas las ventanas.
+    El vigilante mira los PUNTOS de cada ventana: si tiene los mismos puntos que en la revision anterior (al menos
+    2 minutos despues), esta bloqueada (fin de partida sin reiniciar, bola atascada...) y se relanza. Si coinciden antes
+    de 2 minutos, vuelve a mirar a los 30 s. El bot ademas reintenta el reinicio el mismo (el 2o intento, sin
+    simulacion rapida).
+    Todo queda en aprendizaje\vigilante.log (y en cada revision, el estado de cada ventana: bola, puntos, memoria).
+
+Apuntado en 3 puntos (pestana Capas)  -  el bot apunta asi desde la 5.9.24
+  - Arco discontinuo = zona de efecto de cada flipper (rojo izquierdo, azul derecho).
+  - 3 = el objetivo de la bola, siempre marcado. 2 = donde la linea del objetivo al flipper cruza la linea rosa fija.
+    1 = el punto del flipper que espera la bola (se fija en el impacto). El bot elige el golpe que hace el trazado 3-2.
+  - Rampa de lanzamiento (Launch Ramp, aceptar mision, Launch Training): desde la 5.9.34 el bot apunta a la BOCA de la
+    rampa (donde de verdad avanzaron esos pasos en los datos), no a la flecha 317 que parpadea a su derecha.
+  - Desde la 5.9.25 el 3 es el objetivo REAL (trigger de la mision, flecha que parpadea, zona caliente aprendida
+    o tu X), no el punto "aprendido" de tiros anteriores que lo dejaba al lado.
+  - Objetivo lejano o tapado (la recta choca con una pared u obstaculo): el 3 pasa a la pared donde debe rebotar
+    la bola ("3 rebote"); el objetivo queda marcado con un anillo ("objetivo"). Usa el rebote aprendido de tiros
+    reales que llegaron al objetivo rebotando ("3 rebote ✓"); si aun no hay, el que calcula el modelo.
+  - Si lo real coincide (impacto, cruce de la linea y llega al objetivo) es un tiro PRECISO. Solo si ademas la mision
+    avanza (se selecciona, se acepta, pasa de paso o se supera) el trazo se ilumina: GRAN EXITO.
+  - Aprende: corrige su modelo por zona del flipper y prefiere las zonas donde su plan se cumple.
+  - Velocidad: -2, -1, -0.5 = camara lenta (x0.25, x0.5, x0.71); 1x, 1.5x, 2x como antes.
+  - Detalles en mejoras/mejoras.txt.
+
+Pesos y estilos de juego (pestana Pesos)
+  - Cada peso se SUMA a la puntuacion de cada golpe, de -1000 a 1000: positivo = premio, negativo = castigo.
+    Los castigos (bola perdida, ultima bola, 2 flippers, peligro, Replay Ball) van en negativo.
+  - Puntuacion de la partida: premio al pasar de 3, 7 y 10 millones (una vez por partida, al golpe de ese
+    momento) y castigo si la partida acaba con menos de 1 millon (a los ultimos golpes).
+    Un valor negativo en algo bueno (por ejemplo "Mision completada") haria que el bot lo evitara.
+  - Un estilo de juego es un juego de pesos guardado con nombre: guardar como nuevo, renombrar, borrar.
+    Todos los estilos comparten el mismo entrenamiento.
+  - Cada peso tiene su boton, tambien los tiempos y la exploracion: verde = cuenta, X roja = desactivado (cuenta 0;
+    su valor se guarda).
+  - Interruptor "Pesos ACTIVADOS/DESACTIVADOS": desactivado, el bot usa los valores por defecto (los tuyos se guardan).
+  - Tiempos (en todos, 0 = desactivado):
+      segundos del golpe (0 = solo botes), N botes (0 = solo tiempo; con los dos, manda lo que llegue antes),
+      castigo completo antes de (0 = sin tramo completo), sin castigo despues de (0 = perder la bola no castiga).
+    Botes: no cuentan los del lanzamiento ni los del flipper; si la bola vuelve a tocar un flipper la cuenta vuelve a 0.
+    Con la capa Apuntado, solo los GOLPES DE EXITO iluminan su rastro, en ORO, al terminar de juzgarse: dentro de
+    sus N botes (o de su tiempo) la mision se ACEPTA, AVANZA de paso o se COMPLETA (seleccionarla no cuenta).
+    Es el unico rastro que se ilumina.
+    Botes automaticos (1 si / 0 no): el bot elige N para cada paso de mision segun los botes que necesitaron sus
+    golpes de exito en ese paso (el 80 %, + 2 de margen). Hasta tener 3 exitos en un paso usa el N manual (8 si es 0).
+    "Golpe de exito con pocos botes" (en Misiones): premio extra que baja cuantos mas botes necesito el golpe, para
+    que el bot aprenda el tiro mas directo a cada objetivo. Lo aprendido se ve en 🧠 Bot > Misiones por paso,
+    columna Botes: minimo · media (n de exitos) -> N automatico.
+  - Exportar / Importar estilos para llevarlos a otro PC. Los archivos de pesos antiguos se convierten solos.
+
+En otro PC
+  Copia esta carpeta PinbAI y los tres .bat al escritorio del otro PC. Para actualizar basta con sustituir
+  pinbai-consola.js y PinbAI.ps1.

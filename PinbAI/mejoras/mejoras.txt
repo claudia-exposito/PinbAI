@@ -1,0 +1,30 @@
+﻿quiero volver a lo pendiente, el nuevo sistema de apuntado.
+
+Me gustaria seguir viendo la bola simualada en verde, me gustaria representar LA ZONA DE EFECTO de los fliper, uno el rojo (fliper izquierdo) y azul (fliper derecho), COMO EL ARCO QUE VES, EN LINEA DISCONTINUA.
+eN LA CARPTEA HAY UNA IMAGEN DE COMO ME GUSTARIA QUE ENTENDIERAS "SIN TITULO" RENOMBRALA Y CLASIFICALA, CADA FLIPER TIENE SU AREA DE EFECTO (OTRA CAPA MAS COMO LO SIGUIETNE)
+eL APUNTADO DEL BOT VA AFUNCIONAR ASI; CADA FLIPER (COLOR) TENDRA 3 PUNTOS, REPRESENTADOS COMOS LA X, LA PRIMERA ESTARA EN ARCO DESCRITO ANTERIORMENTE Y INDICARIA EL PUNTO DE IMPACTO DE LA BOLA CON EL FLIPER, EL SUGUNDO SE MOVERIA SOLO EN HORIZONTAL SOBRE UNA LINEA FIJA (IMAGINARIA LA ROSA), INDICARIA LA TRAYECTORIA ESPERADA DEL PRIMER GOLPE Y EL TERCER PUNTO SERIA EL LUGAR DE IMPACTO ESPERADO DE LA BOLA, CAUNDO LOS 3 PUNTOS PUNTOS COINCIDEN CON LO QUE SUCEDE Y LO ESPERADO SE "ILUMARÁ" EL TRAZO DE JADO POR LA BOLA, LO QUE SE ENTENDERIA COMO GRAN EXITO DE DISPARO
+
+5.9.34 (17 dic 2026)
+  - Entrenar.bat: 11 ventanas sin sonido (navegador con --mute-audio y el audio del juego suspendido en cada ventana).
+    Colocacion: 9 en cuadricula 3x3 y una columna a la derecha con 2 ventanas que juegan y muestran el panel
+    (Partida bajada hasta "Medir sobre" y Puntuaciones hasta "Top 50"). Si el vigilante relanza una, conserva su vista.
+    Arreglo: al abrir el navegador de cero, Chrome dejaba las ventanas nuevas en cascada; se colocan otra vez al final.
+  - Grafica "Puntuacion por partida": todas las partidas del filtro (antes solo las 1000 ultimas); por encima de 1200
+    se dibuja la media de cada tramo y la media movil abarca 1/200 de la serie (1M de partidas: 17 ms).
+    Filtros hasta 1M (5000, 10k, 50k, 100k, 500k, 1M, todas), tambien para "Misiones - la medida que importa".
+  - Puntuaciones: el mismo filtro para "Todas las partidas" y "Top 50" (propio de esa pestana; por defecto todas).
+  - Apuntado a la rampa: el objetivo era la flecha 317, ~23 px a la derecha de la boca de la rampa. Ahora es la boca
+    (223, 293): mediana de 63 puntos donde avanzaron "Launch Training" y "Launch Ramp To Accept Mission" en los datos.
+    La flecha 317 parpadeando tambien cuenta como ese punto. Probado: la X 3 cae en la boca de la rampa.
+
+5.9.34 - seguridad y rendimiento (23 dic 2026, antes de publicar en GitHub)
+  - Datos de fuera limpiados (scrub): lo guardado en el navegador (que el lanzador llena con aprendizaje.json), los
+    archivos importados, el historial de partidas y la base de datos del navegador. Se quitan < > " ' ` & de todos los
+    textos y claves, y se descartan las claves __proto__ / constructor / prototype. Antes, un .json manipulado con un
+    nombre de paso como <img onerror=...> ejecutaba codigo en la pagina del juego al abrir el panel (Bot > Misiones por
+    paso, Puntuaciones > Rango, Capas > X activa). Ademas se escapan esos tres sitios y la X marcada debe ser 2 numeros.
+    Probado: importar un archivo asi no ejecuta nada ni contamina Object.prototype; con el aprendizaje real (898 KB) no
+    cambia nada y tarda 13 ms.
+  - Panel con muchas partidas: las cajas de Partida y Puntuaciones (grafica, misiones, top 3, Top 50, mejores
+    configuraciones, lista) se calculan una vez por partida nueva, no cada 0,5 s; la pagina de la lista ya no copia
+    todas las partidas. Con 50.000 partidas el calculo es ~0 ms (antes ~90 ms cada medio segundo).
