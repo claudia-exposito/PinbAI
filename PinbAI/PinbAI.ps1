@@ -5,14 +5,18 @@
 #                                     (puntuacion por partida y Top 50). Con -Rapido se abren silenciadas.
 #   PinbAI.ps1 -Reiniciar ...         empezar de cero: cierra el navegador de PinbAI, manda el aprendizaje actual a la
 #                                     papelera de reciclaje y el bot arranca sin aprendizaje (conserva estilo y pesos)
+#   PinbAI.ps1 -Conectar              conectar este PC con la web (Suite Adanoter); ver suite.ps1
 # El navegador se abre con un perfil propio (%LOCALAPPDATA%\PinbAI\navegador): su aprendizaje no se mezcla con el de tu
 # navegador normal. Lo aprendido se guarda en la carpeta aprendizaje\ (aprendizaje.json, cada 5 minutos). La primera
 # vez, sin ese archivo, el bot empieza de cero.
-param([int]$Ventanas = 1, [switch]$Rapido, [switch]$Reiniciar, [double]$VigMin = 10) # VigMin: minutos entre revisiones del vigilante
+param([int]$Ventanas = 1, [switch]$Rapido, [switch]$Reiniciar, [double]$VigMin = 10, [switch]$Conectar) # VigMin: minutos entre revisiones del vigilante
 $ErrorActionPreference = 'Stop'
 $aqui = $PSScriptRoot
 $datos = Join-Path $aqui 'aprendizaje'
 New-Item -ItemType Directory -Force $datos | Out-Null
+$haySuite = Test-Path (Join-Path $aqui 'suite.ps1')
+if ($haySuite) { . (Join-Path $aqui 'suite.ps1') } # conexion con la web, apagada de serie
+if ($Conectar) { try { Set-Suite } catch { Write-Host "Error: $_" -ForegroundColor Red }; Read-Host 'Pulsa Enter para cerrar'; exit }
 # registro de lo que pasa (para ver por que falla, si falla)
 try { Start-Transcript -Path (Join-Path $datos 'registro.txt') -Force | Out-Null } catch { }
 # las conexiones al navegador no deben pasar por el proxy de Windows
@@ -289,7 +293,7 @@ function Log-Vig([string]$texto, [string]$color = 'Yellow') {
   Write-Host "  $l" -ForegroundColor $color
   try { [IO.File]::AppendAllText($logVig, "$l`r`n", (New-Object Text.UTF8Encoding($false))) } catch { }
 }
-$salud = "(() => { try { const w = document.getElementById('game-frame').contentWindow, a = w.__api; return JSON.stringify({ bot: !!a, prog: a ? a.score() + '|' + a.ballNo() + '|' + (w.__bot.restarts || 0) : '', fin: a ? (w.__bot.restartFails || 0) : 0, sc: a ? a.score() : 0, bola: a ? a.ballNo() : 0, fast: !!(w.__TB && w.__TB.on), fps: (w.__TB && w.__TB.fps) || 0, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null, msg: a ? String(w.__bot.msg || '').slice(0, 40) : '', err: w.__err ? String(w.__err).slice(0, 80) : '' }); } catch (e) { return JSON.stringify({ fallo: String(e).slice(0, 80) }); } })()"
+$salud = "(() => { try { const w = document.getElementById('game-frame').contentWindow, a = w.__api; return JSON.stringify({ bot: !!a, on: a ? w.__bot.on : null, prog: a ? a.score() + '|' + a.ballNo() + '|' + (w.__bot.restarts || 0) : '', fin: a ? (w.__bot.restartFails || 0) : 0, sc: a ? a.score() : 0, bola: a ? a.ballNo() : 0, fast: !!(w.__TB && w.__TB.on), fps: (w.__TB && w.__TB.fps) || 0, mem: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null, msg: a ? String(w.__bot.msg || '').slice(0, 40) : '', err: w.__err ? String(w.__err).slice(0, 80) : '' }); } catch (e) { return JSON.stringify({ fallo: String(e).slice(0, 80) }); } })()"
 $est = @{}          # por ventana: progreso, desde cuando no avanza, fallos seguidos, sin bot seguidos
 $navMal = 0         # comprobaciones seguidas con el navegador sin contestar
 $proxVig = (Get-Date).AddMinutes($cadaVig)
@@ -347,6 +351,8 @@ function Vigilar {
       $e.fallos = 0; $e.ultimo = $s
       if ($s.fallo -or -not $s.bot) { $e.sinBot++ } else { $e.sinBot = 0 }
       if ($e.sinBot -eq 1) { $confirmar = $true }
+      # apagado a proposito (panel o web): no avanza y no esta colgado
+      if ($s.on -eq $false) { $e.sc = $null; $e.desde = $ahora; continue }
       if ([string]$s.msg -match '^Fin de partida|Game Over|F2 Starts New Game') { $confirmar = $true }
       if ($e.sinBot -ge 2) {
         Log-Vig "Ventana $($p.id.Substring(0,6)) sin bot $(if ($s.fallo) { "($($s.fallo))" }): se le vuelve a poner"
@@ -378,8 +384,11 @@ function Vigilar {
 }
 $ultimo = $null; $proximo = (Get-Date).AddMinutes(1); $proxCopia = (Get-Date).AddMinutes(15)
 Log-Vig "Vigilante en marcha ($Ventanas ventana(s)$(if ($Rapido) { ', simulacion rapida' }); revisa cada $cadaVig min)" 'Cyan'
+$conSuite = $haySuite -and (Open-Suite)
 while ($true) {
-  Start-Sleep -Seconds 15
+  if ($conSuite) { # 15 s en vueltas de 3: la web ve el juego casi en directo
+    for ($v = 0; $v -lt 5; $v++) { try { Send-Suite } catch { Write-Suite "Conexion con la web: $_" }; Start-Sleep -Seconds 3 }
+  } else { Start-Sleep -Seconds 15 }
   # el navegador: cerrado por ti = se termina; abierto pero sin contestar 2 minutos = se relanza
   if (-not (Test-Puerto)) {
     if (-not (Test-Abierto)) {
