@@ -1,4 +1,4 @@
-﻿PinbAI - bot de 3D Pinball Space Cadet  (version 5.9.34)
+﻿PinbAI - bot de 3D Pinball Space Cadet  (version 5.9.38)
 =========================================================
 
 Para jugar (botones del escritorio)
@@ -9,8 +9,11 @@ Para jugar (botones del escritorio)
   PinbAI - Entrenar de cero.bat  Igual, pero borra lo aprendido (va a la papelera) y empieza de cero.
                                  Conserva los estilos de juego y sus pesos.
 
+  PinbAI - Conectar con la web.bat   Opcional: une este PC con tu web (Suite Adanoter). Ver "Web" mas abajo.
+
 Esta carpeta
   PinbAI.ps1          El lanzador (lo usan los botones).
+  suite.ps1           La conexion con la web (apagada hasta que conectas el PC).
   pinbai-consola.js   El bot. Windows oculta la extension: aparece como "pinbai-consola" (Archivo JavaScript).
                       La version se ve arriba del panel del bot, junto a "PinbAI".
   aprendizaje\        Lo aprendido:
@@ -41,6 +44,19 @@ Como funciona
     de 2 minutos, vuelve a mirar a los 30 s. El bot ademas reintenta el reinicio el mismo (el 2o intento, sin
     simulacion rapida).
     Todo queda en aprendizaje\vigilante.log (y en cada revision, el estado de cada ventana: bola, puntos, memoria).
+  - TIEMPOS (5.9.36): el bot cronometra cuanto tarda cada paso de mision (desde el avance anterior) y cada mision
+    (de aceptada a completada), en tiempo de juego. Panel > Bot > Misiones por paso: columna Tiempo (habitual = mediana
+    de las ultimas 40 veces, minimo y veces), el reloj del paso y de la mision en curso, y la tabla Tiempo por mision.
+    Peso nuevo "Rapidez" (Pesos > Misiones; 20 en Objetivos, 0 en los demas estilos): premia hacer un paso mas rapido
+    que su tiempo habitual y castiga hacerlo mas lento. 0 = el tiempo no importa.
+    5.9.38: los tiempos de cada partida se ven tambien en Partida y Puntuaciones como t1, t2, t3... (lo que tardo
+    la 1.a, 2.a, 3.a mision superada), con sus medias (Ø) y el tiempo medio entre pasos. Explicado en Ayuda.
+  - Web (Suite Adanoter, 5.9.35): apagada de serie. Con "PinbAI - Conectar con la web.bat" pones la direccion de tu
+    web y la clave que te da ella. Desde entonces, al jugar o entrenar, el lanzador le manda cada pocos segundos el
+    marcador y las partidas, y recoge sus ordenes (encender, apagar, estilo, velocidad, rapido). El bot sigue sin
+    conectarse a ningun sitio: solo lo hace el lanzador, y solo a esa direccion. La clave queda cifrada en
+    aprendizaje\suite.json. Desconectar: el mismo boton y Enter sin escribir la clave. Si la web falla, se sigue
+    entrenando igual.
 
 Apuntado en 3 puntos (pestana Capas)  -  el bot apunta asi desde la 5.9.24
   - Arco discontinuo = zona de efecto de cada flipper (rojo izquierdo, azul derecho).
@@ -82,8 +98,10 @@ Pesos y estilos de juego (pestana Pesos)
     "Golpe de exito con pocos botes" (en Misiones): premio extra que baja cuantos mas botes necesito el golpe, para
     que el bot aprenda el tiro mas directo a cada objetivo. Lo aprendido se ve en 🧠 Bot > Misiones por paso,
     columna Botes: minimo · media (n de exitos) -> N automatico.
+    5.9.37: arreglado un fallo que ponia a 0 (o sumaba entre ventanas) los botes aprendidos; al cargar se conserva
+    el ultimo bote de cada paso y el N automatico se vuelve a aprender con 3 golpes de exito por paso.
   - Exportar / Importar estilos para llevarlos a otro PC. Los archivos de pesos antiguos se convierten solos.
 
 En otro PC
   Copia esta carpeta PinbAI y los tres .bat al escritorio del otro PC. Para actualizar basta con sustituir
-  pinbai-consola.js y PinbAI.ps1.
+  pinbai-consola.js, PinbAI.ps1 y suite.ps1. La conexion con la web no se copia: cada PC lleva su clave.

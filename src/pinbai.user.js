@@ -1,7 +1,7 @@
-﻿// ==UserScript==
+// ==UserScript==
 // @name         PinbAI – bot que aprende a jugar a Space Cadet Pinball
 // @namespace    https://github.com/claudia-exposito/PinbAI
-// @version      5.9.34
+// @version      5.9.38
 // @description  Juega solo a 3D Pinball Space Cadet en online-pinball.com: detecta la bola, golpea con los flippers, lee la misión activa, aprende a apuntar y muestra paneles con estadísticas y progreso.
 // @homepageURL  https://github.com/claudia-exposito/PinbAI
 // @match        https://online-pinball.com/games/pinball/SpaceCadetPinball.html*
@@ -30,7 +30,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '5.9.34-sim';
+  const VERSION = '5.9.38-sim';
   const REPO = 'https://github.com/claudia-exposito/PinbAI';
   const w = window;
   if (w.__scpbBot) return; w.__scpbBot = true;
@@ -282,7 +282,7 @@
     // is the same as the old save. Then the window adopts the merged copy, so it also learns from the others.
     let synced = JSON.parse(JSON.stringify(S)), syncing = false;
     const NOADD = new Set(['lastLogged', 'shotsV', 'mapV', 'gridDC']); // numbers that are not counters
-    const LISTCAP = { games: 3000, shots: 2000, best: 1000, pts: 60 };
+    const LISTCAP = { games: 3000, shots: 2000, best: 1000, pts: 60, ts: 40, bh: 40 }; // ts: times of a mission step / mission; bh: bounces of a step
     function mergeDelta(M, cur, base, key) {
       const changed = JSON.stringify(cur) !== JSON.stringify(base);
       // reward weights and saved styles: the last window that changed them (numbers inside must not add up)
@@ -291,6 +291,8 @@
       // change made them overshoot and run away with several windows (5.9.x: gravity reached 14 million and −23 590;
       // the real value is ~0.07, and with it the prediction stopped working). The window that updated it is taken.
       if (key === 'grav' || key === 'simCal' || key === 'aimCal') return changed || M === undefined ? cur : M;
+      // 5.9.37: the fewest bounces of a step (S.bnc[step].min) is a minimum, not a counter: the smaller of the windows
+      if (key === 'min' && typeof cur === 'number') return typeof M === 'number' ? Math.min(M, cur) : cur;
       if (Array.isArray(cur)) {
         if (key === 'manualDanger' || key === 'manualGood' || key === 'manualAim') return changed || !Array.isArray(M) ? cur : M;
         if (!(key in LISTCAP)) { // positional lists (danger map vectors, the options of a bandit table, sim counters)
@@ -471,7 +473,9 @@
         // missions of this game: accepted, completed, extra balls
         mAcc: (G.ev && G.ev.accepted) || 0, mComp: (G.ev && G.ev.completed) || 0, xb: (G.ev && G.ev.extraBall) || 0,
         evV: 2, drains: G.drains, // evV 2: each completion / extra ball counted once (before: twice)
-        mDone: (G.done || []).slice(), mTook: (G.accepted || []).slice() }); // missions completed / accepted, by name
+        mDone: (G.done || []).slice(), mTook: (G.accepted || []).slice(), // missions completed / accepted, by name
+        // 5.9.36: seconds each completed mission took (same order as mDone) and mean seconds between mission advances
+        mDoneS: (G.doneS || []).slice(), tAdv: G.nAdv ? Math.round(10 * G.sumAdv / G.nAdv) / 10 : null, nAdv: G.nAdv || 0 });
       B.curMission = null; B.sel = { bits: 0, level: 0, t: [0, 0, 0] }; B.xbLit = false; // new game: nothing lit
       // the shared learning keeps the last 3000 games; EVERY game goes to the browser's database (histAdd) and the
       // launcher also writes it to aprendizaje\historial-partidas.jsonl
@@ -498,7 +502,7 @@
       const g = K.goal, m = K.mission ?? K.goal;
       return { compl: 1.5 * m, step: m, acc: 0.6 * m, xb: 2 * m, pass: g, passPx: 30, zoneGoal: g, zoneHalf: 1,
         z_rampa: 2, z_hiper: 2, z_orbita: 1, z_booster: 0.8, z_reentrada: 0.6, z_bumpers: 0.4, green: 0.75 * g, pts: K.pts, up: K.up,
-        drain: -K.drain, lastBall: -2 * K.drain, dbl: -4 * K.drain, dblMs: 600, danger: -K.drain, judgeS: 4, judgeB: 0, bAuto: 0, fewB: 0.5 * m, lossFullS: 4, lossNoneS: 4, ucb: 1, newMission: 0,
+        drain: -K.drain, lastBall: -2 * K.drain, dbl: -4 * K.drain, dblMs: 600, danger: -K.drain, judgeS: 4, judgeB: 0, bAuto: 0, fewB: 0.5 * m, rapidez: 0, lossFullS: 4, lossNoneS: 4, ucb: 1, newMission: 0,
         rankUp: 0, rankMult: 1, replay: -K.drain, sc3M: 1.5 * m, sc7M: 3 * m, sc10M: 5 * m, scLow: -K.drain };
     }
     // 5.9.20: the defaults of the older styles × 10, on the same scale as Objetivos (before: "mission completed" 6 and
@@ -510,7 +514,7 @@
       supervivencia: x10(wFromK(STYLES.supervivencia)), equilibrado: x10(wFromK(STYLES.equilibrado)), eficiencia: x10(wFromK(STYLES.eficiencia)),
       objetivos: { compl: 69, newMission: 40, step: 30, acc: 25, rankUp: 100, rankMult: 1, xb: 15, pass: 10, passPx: 15, zoneGoal: 15, zoneHalf: 1,
         z_rampa: 5, z_hiper: 5, z_orbita: 5, z_booster: 1, z_reentrada: 1, z_bumpers: 1, green: 50, pts: 0.3, up: 10,
-        drain: -20, replay: -20, lastBall: -50, dbl: -100, dblMs: 1000, danger: -20, judgeS: 5, judgeB: 0, bAuto: 0, fewB: 20, lossFullS: 3, lossNoneS: 10, ucb: 5,
+        drain: -20, replay: -20, lastBall: -50, dbl: -100, dblMs: 1000, danger: -20, judgeS: 5, judgeB: 0, bAuto: 0, fewB: 20, rapidez: 20, lossFullS: 3, lossNoneS: 10, ucb: 5,
         sc3M: 50, sc7M: 100, sc10M: 200, scLow: -30 },
     };
     // Since 5.9.14 every reward weight is SIGNED, from −1000 to 1000, and is simply added: positive = reward, negative =
@@ -675,13 +679,15 @@
     };
     // time limit of a shot's judging (s). 0 = off: only the bounces end it (60 s at most); with both off, 4 s
     const judgeCap = (Wv, nB = Wv.judgeB) => Wv.judgeS > 0 ? Wv.judgeS : nB > 0 ? 60 : 4;
-    // 5.9.32: bounces of the shots of success, per mission step (S.bnc[step] = { n, h: last 40 counts, min }).
+    // 5.9.32: bounces of the shots of success, per mission step (S.bnc[step] = { n, bh: last 40 [bounces, date], min }).
+    // 5.9.37: bh replaces h (a plain list of counts). Several windows mixed h position by position and ADDED the counts
+    // (seen: 4 in one window and 5 in another gave 9); bh is a list of records, so each window appends its own.
+    const bncList = o => o && Array.isArray(o.bh) ? o.bh.map(x => x[0]) : [];
     // Auto mode (weight bAuto = 1): each step gets its own N = the bounces 80 % of its successes needed + 2 (room to
     // find longer ones); with fewer than 3 successes, the manual N (or 8 if it is 0). With fewB the bot is paid more
     // when the success comes with fewer bounces, so it learns the shortest shot for each objective.
     function bncAuto(st) {
-      const o = S.bnc && S.bnc[st]; if (!o || o.h.length < 3) return null;
-      const h = o.h.slice().sort((a, b) => a - b);
+      const h = bncList(S.bnc && S.bnc[st]).sort((a, b) => a - b); if (h.length < 3) return null;
       return Math.max(1, Math.min(30, h[Math.min(h.length - 1, Math.floor(0.8 * h.length))] + 2));
     }
     function effB(Wv, st) {
@@ -689,8 +695,25 @@
       return bncAuto(st) ?? (Wv.judgeB > 0 ? Wv.judgeB : 8);
     }
     function learnBnc(st, nb) {
-      const B0 = S.bnc || (S.bnc = {}), o = B0[st] || (B0[st] = { n: 0, h: [], min: nb });
-      o.n++; o.h.push(nb); if (o.h.length > 40) o.h.shift(); o.min = Math.min(o.min, nb); dirty = true;
+      const B0 = S.bnc || (S.bnc = {}), o = B0[st] || (B0[st] = { n: 0, bh: [], min: nb });
+      o.n++; o.bh.push([nb, Math.round(Date.now())]); if (o.bh.length > 40) o.bh.shift(); o.min = Math.min(o.min, nb); dirty = true;
+    }
+    // 5.9.36: time between mission advances, in GAME time (the same at ×1, ×2 or in fast mode). The time of a step = from
+    // the previous advance of the game (or its start) to this one: S.stepT[step] = { n, ts: last 40 [seconds, date] }.
+    // A whole mission = from "Mission Accepted" to its completion: S.missionT[name], same form. (ts is a list of
+    // records so that several windows add their times instead of mixing positions; the date keeps equal times apart.)
+    function pushT(tbl, k, s) { const o = tbl[k] || (tbl[k] = { n: 0, ts: [] }); o.n++; o.ts.push([s, Math.round(Date.now())]); if (o.ts.length > 40) o.ts.shift(); dirty = true; }
+    function medianT(o) { if (!o || !Array.isArray(o.ts) || o.ts.length < 3) return null; const h = o.ts.map(x => x[0]).sort((a, b) => a - b); return h[h.length >> 1]; }
+    const stepMed = st => medianT(S.stepT && S.stepT[st]);
+    function stepTimed(st) {
+      if (!G) return;
+      const s = Math.round((G.gameMs - (G.advMs || 0)) / 100) / 10; if (s < 0.5) return; // the same advance shown twice
+      G.advMs = G.gameMs; G.nAdv = (G.nAdv || 0) + 1; G.sumAdv = (G.sumAdv || 0) + s;
+      const med = stepMed(st); pushT(S.stepT || (S.stepT = {}), st, s);
+      // weight "rapidez": quicker than this step's usual time (its median, after 3 times) earns, slower costs:
+      // rapidez × (median − time) / median, between −1× and 1×, for the shots being judged (like a rank promotion)
+      const Wv = Wt();
+      if (Wv.rapidez && med) { const v = Wv.rapidez * Math.max(-1, Math.min(1, (med - s) / med)), now = RD(); for (const p of pending) if (now <= p.judgeAt) p.bonus = (p.bonus || 0) + v; }
     }
     function jtTick(exact) {
       const J = B.jt; if (!J || J.done) return;
@@ -744,15 +767,20 @@
             // which mission: the one the last target hit selected (game rule); kept until it is completed or aborted
             B.curMission = missionFor(B.sel.level || 1) || B.selMission || null; B.sel.bits = 0;
             if (G && B.curMission) (G.accepted || (G.accepted = [])).push(B.curMission);
+            if (G) G.accMs = G.gameMs; // the mission's clock starts (5.9.36)
           }
           else if (/Mission Selected/.test(t)) addPoint("Hit Mission Targets To Select Mission");
           else if (mv >= 1 && (fired.has('completed') || !EVENTS[1][1].test(t))) addPoint(B.stage);
           if (fired.has('completed') && B.curMission) {
             const S2 = S.missionDone || (S.missionDone = {}); S2[B.curMission] = (S2[B.curMission] || 0) + 1;
             if (G) (G.done || (G.done = [])).push(B.curMission);
+            if (G && G.accMs != null) { // seconds from accepted to completed (game time)
+              const s = Math.round((G.gameMs - G.accMs) / 100) / 10; pushT(S.missionT || (S.missionT = {}), B.curMission, s);
+              (G.doneS || (G.doneS = [])).push(Math.round(s)); G.accMs = null;
+            }
             B.curMission = null;
           }
-          if (/Mission Aborted/.test(t)) B.curMission = null;
+          if (/Mission Aborted/.test(t)) { B.curMission = null; if (G) G.accMs = null; }
           B.stage = nst;
           // extra balls: "Extra Ball Available" = lit (a shot must collect it); the award message comes with the ball at
           // the spot that gives it, which is saved as a target of its own
@@ -901,7 +929,7 @@
     }
     function addPoint(st) {
       if (!st) return;
-      if (st !== XB) { B.missionAdvT = RD(); aimConfirm(); } // the mission advanced (selected, accepted, step done, completed)
+      if (st !== XB) { B.missionAdvT = RD(); aimConfirm(); stepTimed(st); } // the mission advanced (selected, accepted, step done, completed)
       creditParts(st); // learned triggers: the parts passed just before this advance
       const at = hitSpot(st); if (!at) return;
       const M = S.map || (S.map = {}), m = M[st] || (M[st] = { pts: [], n: 0 });
@@ -1125,6 +1153,15 @@
       if (!g || !(g.y > 0.03 && g.y < 0.12 && Math.abs(g.x) < 0.02)) { S.grav = { x: 0, y: 0.065, n: 0 }; S.tot.fixedGrav = (S.tot.fixedGrav || 0) + 1; }
       else if (g.n > 500) g.n = 500;
       const c = S.simCal; if (c && !(Math.abs(c.L) < 1.2 && Math.abs(c.R) < 1.2)) { delete S.simCal; S.tot.fixedCal = (S.tot.fixedCal || 0) + 1; }
+      // 5.9.37: bounces saved the old way (h) become records (bh). Saving mixed h position by position: each time the list
+      // grew, the counts already in it became 0 (even with one window), and with several windows they were added up. Only
+      // the LAST count can be trusted, so only that one is kept (if it is 0–40); the minimum stays if it is a valid count.
+      for (const o of Object.values(S.bnc || {})) {
+        if (!o || typeof o !== 'object' || !Array.isArray(o.h)) continue;
+        const last = o.h[o.h.length - 1], ok = v => Number.isInteger(v) && v >= 0 && v <= 40;
+        o.bh = ok(last) ? [[last, 0]] : []; delete o.h;
+        if (!ok(o.min)) o.min = o.bh.length ? o.bh[0][0] : 0; S.tot.fixedBnc = (S.tot.fixedBnc || 0) + 1;
+      }
     }
     fixEstimates();
     function learnMotion(px, py, vx0, vy0, vx1, vy1, dtf) {
@@ -2236,7 +2273,7 @@
         const sx = cr.width / CW, sy = cr.height / CH;
         return { x0: fr.left + cr.left + g.ox * sx, y0: fr.top + cr.top + g.oy * sy, kx: g.s * sx, ky: g.s * sy };
       },
-      WC, REAL, predict, mergeDelta, FLIP, FLIP_ARC, AIM_LINE_Y, aimTarget, aimGoal, bncAuto, AIM_ZN, aimRest, lineAt, simHit, simShot, simLat, refToTable, zone, surfY, simRoll, rollPath, lossRisk, learnedTargets, targets, winMatch, triggerTargets, learnedTriggers, missionFor, learnedAim, G: () => G,
+      WC, REAL, predict, mergeDelta, FLIP, FLIP_ARC, AIM_LINE_Y, aimTarget, aimGoal, bncAuto, bncList, stepMed, AIM_ZN, aimRest, lineAt, simHit, simShot, simLat, refToTable, zone, surfY, simRoll, rollPath, lossRisk, learnedTargets, targets, winMatch, triggerTargets, learnedTriggers, missionFor, learnedAim, G: () => G,
       // game over / High Scores window: the overlay hides so it never covers the dialog
       isOver: () => restarting || OVER.test(B.msg),
       // client px of the PARENT page -> reference px (inverse of refToClient)
@@ -2255,6 +2292,40 @@
         B.on = on; localStorage.setItem('scpb_on', on ? '1' : '0'); w.__hook = on ? hookFn : null;
         if (!on) { press('L', false); press('R', false); pending.length = 0; B.mode = 'idle'; G.tainted = true; }
         else if (score() === 0) G.tainted = false; // switched on before the game started: it counts
+      },
+      // ---- Suite Adanoter (the "Homepage" web): live panel. The launcher reads remote() and passes the web's orders to
+      // command(); the bot itself never talks to the web. Contract: docs/integracion-homepage.md (version 1).
+      // remote(since): the live state plus the games newer than `since` (an ISO date; '' = from the first), at most 5000
+      // per call (more = true: ask again with the last date), so the web keeps the whole history by asking for what is new
+      remote(since) {
+        const all = allGames(), sn = typeof since === 'string' ? since : '', MAXG = 5000;
+        let i = all.length; while (i > 0 && (all[i - 1].t || '') > sn) i--;
+        const games = all.slice(i, i + MAXG).map(g => ({ t: g.t, s: g.s, dur: g.dur, ppm: g.ppm, drains: g.drains, style: g.style || null,
+          mAcc: g.mAcc || 0, mComp: g.mComp || 0, evV: g.evV || 1, mDone: Array.isArray(g.mDone) ? g.mDone.slice(0, 20) : [],
+          mDoneS: Array.isArray(g.mDoneS) ? g.mDoneS.slice(0, 20) : [], tAdv: g.tAdv ?? null }));
+        const gname = id => { const z = ZONES.find(q => q.id === id); return z ? z.short : id[0] === 'f' ? 'Flecha ' + id.slice(1).replace(/-/g, '·') : id; };
+        const T = S.tot;
+        return { v: 1, ver: VERSION, now: new Date().toISOString(), on: B.on, fast: TB.on, fastX: TB.on && TB.fps ? +(TB.fps / 60).toFixed(1) : null,
+          speed: spd(), score: score(), ball: ballNo(), rank: B.rank, msg: B.msg || '', goal: ctx().map(gname),
+          style: S.cfg.preset, styles: Object.keys(S.cfg.presets), total: Math.max(T.lastDrains || 0, all.length), trainMs: T.playMs || 0,
+          games, more: i + MAXG < all.length };
+      },
+      // command({on, style, speed, fast}): the orders the web may give, nothing else. Everything is checked first and
+      // only then applied (a wrong order changes nothing). speed: the panel's speeds; it switches fast mode off.
+      command(c) {
+        const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), SPEEDS = [0.25, 0.5, 0.7071, 1, 1.5, 2];
+        if (!c || typeof c !== 'object' || Array.isArray(c)) return { ok: false, error: 'orden vacía' };
+        const bad = Object.keys(c).filter(k => !['on', 'style', 'speed', 'fast'].includes(k));
+        if (bad.length) return { ok: false, error: 'orden desconocida: ' + bad.join(', ').slice(0, 60) };
+        if (own(c, 'on') && typeof c.on !== 'boolean') return { ok: false, error: 'on tiene que ser true o false' };
+        if (own(c, 'fast') && typeof c.fast !== 'boolean') return { ok: false, error: 'fast tiene que ser true o false' };
+        if (own(c, 'style') && !(typeof c.style === 'string' && own(S.cfg.presets, c.style))) return { ok: false, error: 'ese estilo no existe' };
+        if (own(c, 'speed') && !SPEEDS.includes(c.speed)) return { ok: false, error: 'velocidad no permitida' };
+        if (own(c, 'on')) this.setOn(c.on);
+        if (own(c, 'style')) this.setStyle(c.style);
+        if (own(c, 'speed')) { if (TB.on) this.setFast(false); this.setSpeed(c.speed); }
+        if (own(c, 'fast')) this.setFast(c.fast);
+        return { ok: true };
       },
       // ---- play styles = saved weight sets (all share the same training) ----
       presets: () => S.cfg.presets, preset: () => S.cfg.preset, weightsOn: () => S.cfg.weightsOn !== false,
@@ -2587,6 +2658,22 @@
     const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     const dur = ms => { const s = Math.round(ms / 1000), h = s / 3600 | 0, m = (s % 3600) / 60 | 0; return h ? `${h} h ${m} min` : `${m} min ${s % 60} s`; };
     const avgOf = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : null;
+    // 5.9.36: seconds in game time; 5.9.38: shared by every tab
+    const fmtS = s => s == null ? '—' : s >= 60 ? Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0') : (s < 10 ? s.toFixed(1) : Math.round(s)) + ' s';
+    // 5.9.38: t1, t2, t3… = seconds each completed mission of a game took (accepted → completed, in order); Ø = their mean
+    const tOf = g => Array.isArray(g.mDoneS) ? g.mDoneS.filter(v => v > 0) : [];
+    const tTxt = (L, max = 4) => !L.length ? '—' : L.slice(0, max).map((v, i) => `<span class="mut">t${i + 1}</span> ${fmtS(v)}`).join(' · ') +
+      (L.length > max ? ' …' : '') + (L.length > 1 ? ` <span class="mut">(Ø ${fmtS(avgOf(L))})</span>` : '');
+    // over a list of games: mean of every t, mean t1 / t2 / t3 (with how many games have each) and mean time between advances.
+    // Only games of 5.9.36 or later have times.
+    function timeStats(L) {
+      const timed = L.filter(g => Array.isArray(g.mDoneS)); if (!timed.length) return null;
+      const ts = timed.map(tOf), byI = [0, 1, 2].map(i => ts.map(t => t[i]).filter(v => v != null));
+      const adv = timed.map(g => g.tAdv).filter(v => v > 0);
+      return { n: timed.length, mean: avgOf(ts.flat()), byI: byI.map(avgOf), nI: byI.map(a => a.length), adv: avgOf(adv) };
+    }
+    // lower is better: green when a < b
+    const cmpT = (a, b) => a == null || b == null ? '' : ` <span class="${a < b ? 'good' : a > b ? 'bad' : ''}" style="font-size:11px">(${fmtS(b)} antes)</span>`;
     const STYLE_INFO = { supervivencia: '🛡️ Supervivencia', equilibrado: '⚖️ Equilibrado', eficiencia: '⚡ Eficiencia', objetivos: '🎯 Objetivos' };
     // 5.9.34: every game of the filter (up to 1M; before, only the last 1000). The moving average spans 5 games, or
     // 1/200 of the series when longer (maWin), and over 1200 games both lines are drawn as 1200 points: each point is
@@ -2609,6 +2696,13 @@
     const offBanner = () => B.on ? '' : `<div class="off-banner">🤖 Bot desactivado: el juego es tuyo (Z, / y Espacio). Esta partida no cuenta en las estadísticas ni en el aprendizaje.</div>`;
 
     // ---- 🎮 live game ----
+    // t1, t2… of the game being played and the clock of the mission in progress (game time)
+    function liveTimes() {
+      const g0 = api.G && api.G(); if (!g0 || !B.on) return '<span class="mut">—</span>';
+      const L = (g0.doneS || []).filter(v => v > 0), run = g0.accMs != null ? ((g0.gameMs || 0) - g0.accMs) / 1000 : null;
+      return (L.length ? tTxt(L, 6) : run == null ? '<span class="mut">ninguna todavía</span>' : '') +
+        (run != null ? `${L.length ? ' · ' : ''}<span class="mut">t${L.length + 1} en curso</span> <b>${fmtS(run)}</b>` : '');
+    }
     function viewGame() {
       const top3 = memoBox('3', allGames(), 0, '', () => { const t = []; for (const g of allGames()) if (!t.includes(g.s)) { t.push(g.s); t.sort((a, b) => b - a); if (t.length > 3) t.pop(); } return t; });
       const g = api.ctx(), sp = api.spd();
@@ -2626,7 +2720,8 @@
           <div class="mut" style="margin-bottom:4px">Mensaje del juego</div><div class="msg">${esc(B.msg || '—')}</div>
           <div class="mut" style="margin:10px 0 4px">Objetivo prioritario</div>
           <div class="goal"><span class="ic">${g.length ? goalIcon[g[0]] : '✨'}</span>
-            <div><b>${g.length ? g.map(zname).join(' o ') : 'Libre'}</b><div class="mut" style="font-size:12px">${g.length ? 'La misión activa pide este tiro' : 'Sin misión concreta: cualquier zona puntúa'}</div></div></div></div>
+            <div><b>${g.length ? g.map(zname).join(' o ') : 'Libre'}</b><div class="mut" style="font-size:12px">${g.length ? 'La misión activa pide este tiro' : 'Sin misión concreta: cualquier zona puntúa'}</div></div></div>
+          <div class="mut" style="margin:10px 0 4px">Tiempos de las misiones de esta partida</div><div>${liveTimes()}</div></div>
         <div class="box"><h4>🏆 Top 3</h4>
           ${top3.length ? top3.map((s, i) => `<div class="medal"><span>${['🥇', '🥈', '🥉'][i]}</span><b>${fmt(s)}</b></div>`).join('') : '<div class="mut">Sin partidas todavía</div>'}
           <h4 style="margin-top:12px">Estilo de juego</h4>
@@ -2661,6 +2756,11 @@
       const cur = missionStats(N ? games.slice(-N) : games), prev = N ? missionStats(games.slice(-2 * N, -N)) : null;
       const newer = missionStats(games.filter(g => g.evV));
       if (!cur) return '';
+      const tc = timeStats(N ? games.slice(-N) : games), tp = N ? timeStats(games.slice(-2 * N, -N)) : null;
+      const tRows = !tc ? `<div><i>Tiempos (t1 · t2 · t3…)</i><b style="font-size:14px" class="mut">desde 5.9.36</b></div>` :
+        `<div><i>Tiempo medio por misión (Ø t)</i><b>${fmtS(tc.mean)}${cmpT(tc.mean, tp && tp.mean)}</b></div>
+          <div><i>Medias t1 · t2 · t3</i><b style="font-size:14px">${tc.byI.map((v, i) => `${fmtS(v)}${tc.nI[i] ? ` <span class="mut" style="font-size:11px">(${tc.nI[i]})</span>` : ''}`).join(' · ')}</b></div>
+          <div><i>Tiempo medio entre pasos</i><b>${fmtS(tc.adv)}${cmpT(tc.adv, tp && tp.adv)}</b></div>`;
       const pct = x => x == null ? '—' : Math.round(100 * x) + '%';
       const cmp = (a, b, f) => b == null || a == null ? '' : ` <span class="${a > b ? 'good' : a < b ? 'bad' : ''}" style="font-size:11px">(${f(b)} antes)</span>`;
       return `<div class="box full"><h4>🎯 Misiones — la medida que importa <span style="color:#7aa2ff;text-transform:none;letter-spacing:0">— ${N ? 'últimas ' : 'todas las '}${fmt(cur.n)} partidas</span></h4>
@@ -2671,8 +2771,10 @@
           <div><i>Aceptadas por partida</i><b>${cur.acc.toFixed(2)}</b></div>
           <div><i>Misiones distintas superadas por partida</i><b>${cur.distinct == null ? '—' : cur.distinct.toFixed(2) + ` <span class="mut" style="font-size:11px">(${cur.named} partidas)</span>`}</b></div>
           <div><i>Mediana de puntos</i><b>${fmt(cur.med)}${cmp(cur.med, prev && prev.med, fmt)}</b></div>
-          <div><i>Desde 5.9.1 (conteo corregido)</i><b style="font-size:14px">${newer ? `${newer.n} partidas · ${newer.comp.toFixed(2)}/partida · ${pct(newer.conv)}` : '—'}</b></div></div>
+          <div><i>Desde 5.9.1 (conteo corregido)</i><b style="font-size:14px">${newer ? `${newer.n} partidas · ${newer.comp.toFixed(2)}/partida · ${pct(newer.conv)}` : '—'}</b></div>
+          ${tRows}</div>
         <div class="note">Para comparar dos versiones o estilos hacen falta ~200 partidas de cada uno: con 50, la mediana de puntos varía ±170k por azar.
+          <b>t1, t2, t3</b> = lo que tardó la 1.ª, 2.ª y 3.ª misión superada de cada partida (de aceptada a superada, tiempo de juego); menos es mejor (ver ❓ Ayuda).
           Las partidas anteriores a 5.9.1 contaban cada misión superada dos veces; aquí se dividen entre 2.</div></div>`;
     }
     // points per game over the last N games (0 = all kept in the browser)
@@ -2711,31 +2813,33 @@
       const games = memoBox('g', allG, sFilter, '', () => allG.slice(from).map((g, i) => ({ ...g, n: from + i + 1 })));
       const PAGE = 50, pages = Math.max(1, Math.ceil(games.length / PAGE)); scorePage = Math.min(Math.max(0, scorePage), pages - 1);
       const page = games.slice(Math.max(0, games.length - (scorePage + 1) * PAGE), games.length - scorePage * PAGE).reverse();
-      const head = '<tr><th>#</th><th>Fecha</th><th class="num">Puntos</th><th class="num">Min</th><th>Rango</th><th>Estilo</th><th class="num">Misiones</th><th class="num">Distintas</th><th class="num">Puntos de peso</th></tr>';
+      const head = '<tr><th>#</th><th>Fecha</th><th class="num">Puntos</th><th class="num">Min</th><th>Rango</th><th>Estilo</th><th class="num">Misiones</th><th class="num">Distintas</th><th class="num" title="Tiempo de cada misión superada, en orden (de aceptada a superada) · Ø = media">Tiempos t1 · t2 · t3…</th><th class="num" title="Tiempo medio entre dos avances de misión">Entre pasos</th><th class="num">Puntos de peso</th></tr>';
       const row = x => `<tr><td>${x.n}</td><td style="white-space:nowrap">${when(x.t)}</td><td class="num"><b>${fmt(x.s)}</b></td><td class="num">${x.dur != null && x.dur < 7200 ? (x.dur / 60).toFixed(1) : '—'}</td>
-        <td>${esc(x.rank || '—')}</td><td>${esc(styleOf(x))}</td><td class="num">${fmt(realComp(x))}</td><td class="num">${Array.isArray(x.mDone) ? new Set(x.mDone).size : '—'}</td><td class="num">${fmt(wPts(x))}</td></tr>`;
+        <td>${esc(x.rank || '—')}</td><td>${esc(styleOf(x))}</td><td class="num">${fmt(realComp(x))}</td><td class="num">${Array.isArray(x.mDone) ? new Set(x.mDone).size : '—'}</td>
+        <td class="num" style="white-space:nowrap">${Array.isArray(x.mDoneS) ? tTxt(tOf(x)) : '<span class="mut">—</span>'}</td><td class="num">${x.tAdv > 0 ? fmtS(x.tAdv) : '—'}</td><td class="num">${fmt(wPts(x))}</td></tr>`;
       // best configurations: games grouped by style (at least 5), ordered by missions completed per game
       const best = memoBox('b', allG, sFilter, '', () => {
         const groups = {};
         for (const g of games) (groups[styleOf(g)] || (groups[styleOf(g)] = [])).push(g);
-        return Object.entries(groups).filter(([, L]) => L.length >= 5).map(([k, L]) => ({ k, st: missionStats(L), rec: L.reduce((m, g) => g.s > m ? g.s : m, 0), wp: avgOf(L.map(wPts).filter(v => v != null)) }))
+        return Object.entries(groups).filter(([, L]) => L.length >= 5).map(([k, L]) => ({ k, st: missionStats(L), rec: L.reduce((m, g) => g.s > m ? g.s : m, 0), wp: avgOf(L.map(wPts).filter(v => v != null)), ts: timeStats(L) }))
           .sort((a, b) => b.st.comp - a.st.comp);
       });
       const top50 = memoBox('t', games, sFilter, '', () => games.slice().sort((a, b) => b.s - a.s).slice(0, 50));
       const fTxt = sFilter && allG.length > sFilter ? ` · últimas ${fmt(games.length)} de ${fmt(allG.length)}` : '';
       return offBanner() + `<div class="grid">
         <div class="box full"><h4>🏆 Mejores configuraciones (estilos con 5 partidas o más)</h4>
-          <div style="overflow-x:auto"><table><tr><th>Estilo</th><th class="num">Partidas</th><th class="num">Misiones / partida</th><th class="num">Distintas</th><th class="num">Conversión</th><th class="num">Mediana puntos</th><th class="num">Récord</th><th class="num">Puntos de peso / partida</th></tr>
+          <div style="overflow-x:auto"><table><tr><th>Estilo</th><th class="num">Partidas</th><th class="num">Misiones / partida</th><th class="num">Distintas</th><th class="num">Conversión</th><th class="num">Mediana puntos</th><th class="num">Récord</th><th class="num" title="Media de t1, t2, t3… de sus partidas">Ø t por misión</th><th class="num">Medias t1 · t2 · t3</th><th class="num">Entre pasos</th><th class="num">Puntos de peso / partida</th></tr>
             ${best.map(b => `<tr><td><b>${esc(b.k)}</b></td><td class="num">${b.st.n}</td><td class="num"><b>${b.st.comp.toFixed(2)}</b></td><td class="num">${b.st.distinct == null ? '—' : b.st.distinct.toFixed(2)}</td>
-              <td class="num">${b.st.conv == null ? '—' : Math.round(100 * b.st.conv) + '%'}</td><td class="num">${fmt(b.st.med)}</td><td class="num">${fmt(b.rec)}</td><td class="num">${fmt(b.wp)}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">Aún no hay 5 partidas de ningún estilo</td></tr>'}</table></div>
+              <td class="num">${b.st.conv == null ? '—' : Math.round(100 * b.st.conv) + '%'}</td><td class="num">${fmt(b.st.med)}</td><td class="num">${fmt(b.rec)}</td>
+              <td class="num">${b.ts ? fmtS(b.ts.mean) : '—'}</td><td class="num" style="white-space:nowrap">${b.ts ? b.ts.byI.map(fmtS).join(' · ') : '—'}</td><td class="num">${b.ts ? fmtS(b.ts.adv) : '—'}</td><td class="num">${fmt(b.wp)}</td></tr>`).join('') || '<tr><td colspan="11" class="mut">Aún no hay 5 partidas de ningún estilo</td></tr>'}</table></div>
           <div class="note">Ordenado por misiones superadas por partida (la medida que importa). Con menos de ~200 partidas por estilo, las diferencias pueden ser azar.
-            «Puntos de peso» = suma de la puntuación que el bot dio a sus golpes en la partida (depende de los pesos del estilo: no compares estilos por ella).</div></div>
+            <b>t1, t2, t3</b> = tiempo de la 1.ª, 2.ª, 3.ª misión superada (menos es mejor; solo partidas desde 5.9.36). «Puntos de peso» = suma de la puntuación que el bot dio a sus golpes en la partida (depende de los pesos del estilo: no compares estilos por ella).</div></div>
         <div class="box full">${filterRow(sFilter, 'sfilter', 'Partidas de las listas:')}</div>
         <div class="box full"><h4>🕒 Todas las partidas <span style="color:#7aa2ff;text-transform:none;letter-spacing:0">— ${games.length ? `${from + games.length - scorePage * PAGE}–${from + Math.max(1, games.length - scorePage * PAGE - PAGE + 1)} de ${fmt(allG.length)}${fTxt}` : 'ninguna'}</span></h4>
           <div class="row" style="gap:6px;margin-bottom:6px"><button class="b" data-act="pg" data-v="-999"${scorePage ? '' : ' disabled'}>⏮ Recientes</button><button class="b" data-act="pg" data-v="-1"${scorePage ? '' : ' disabled'}>◀ Más recientes</button>
             <span class="mut">página ${scorePage + 1} de ${pages}</span><button class="b" data-act="pg" data-v="1"${scorePage < pages - 1 ? '' : ' disabled'}>Más antiguas ▶</button><button class="b" data-act="pg" data-v="999"${scorePage < pages - 1 ? '' : ' disabled'}>Primeras ⏭</button></div>
-          <div style="overflow-x:auto"><table>${head}${page.map(row).join('') || '<tr><td colspan="9" class="mut">Sin partidas</td></tr>'}</table></div></div>
-        <div class="box full"><h4>🏅 Top 50 <span style="color:#7aa2ff;text-transform:none;letter-spacing:0">— de ${sFilter && allG.length > sFilter ? 'las últimas ' : ''}${fmt(games.length)} partidas</span></h4><div style="overflow-x:auto"><table>${head}${top50.map(row).join('') || '<tr><td colspan="9" class="mut">Sin partidas</td></tr>'}</table></div></div>
+          <div style="overflow-x:auto"><table>${head}${page.map(row).join('') || '<tr><td colspan="11" class="mut">Sin partidas</td></tr>'}</table></div></div>
+        <div class="box full"><h4>🏅 Top 50 <span style="color:#7aa2ff;text-transform:none;letter-spacing:0">— de ${sFilter && allG.length > sFilter ? 'las últimas ' : ''}${fmt(games.length)} partidas</span></h4><div style="overflow-x:auto"><table>${head}${top50.map(row).join('') || '<tr><td colspan="11" class="mut">Sin partidas</td></tr>'}</table></div></div>
       </div>`;
     }
 
@@ -2839,11 +2943,22 @@
       // aim points of a step (the mission-selection step keeps them per target: "step#a_targ13"…)
       const aimKeys = k => Object.keys(S.aim || {}).filter(x => x === k || x.startsWith(k + '#'));
       const cell = (a, n, good) => `<td class="num">${n ? `<b class="${good && pct(a, n) >= 20 ? 'good' : ''}">${pct(a, n)}%</b>` : '—'}</td>`;
-      const bncCell = k => { const o = S.bnc && S.bnc[k]; if (!o || !o.n) return '<td class="num mut">—</td>';
-        const av = o.h.reduce((a, b) => a + b, 0) / o.h.length, na = api.bncAuto(k);
+      const bncCell = k => { const o = S.bnc && S.bnc[k], h = api.bncList(o); if (!o || !o.n || !h.length) return '<td class="num mut">—</td>';
+        const av = h.reduce((a, b) => a + b, 0) / h.length, na = api.bncAuto(k);
         return `<td class="num" title="${o.n} éxitos">${o.min} · ${av.toFixed(1)} (${o.n})${na != null ? ` → <b>${na}</b>` : ''}</td>`; };
+      // 5.9.36: usual time of a step (median of its last 40) · best · times done; seconds in game time
+      const timeCell = (tbl, k) => { const o = tbl && tbl[k]; if (!o || !Array.isArray(o.ts) || !o.ts.length) return '<td class="num mut">—</td>';
+        const h = o.ts.map(x => x[0]), md = h.length >= 3 ? h.slice().sort((a, b) => a - b)[h.length >> 1] : null;
+        return `<td class="num" title="${o.n} veces · último ${fmtS(h[h.length - 1])}">${md != null ? '<b>' + fmtS(md) + '</b> · ' : ''}mín ${fmtS(Math.min(...h))} (${o.n})</td>`; };
+      // live clocks (game time): this step since the last advance, and the mission since it was accepted
+      const g0 = api.G && api.G(), stNow = api.B.stage || '';
+      const liveT = g0 && api.B.on ? ` · en este paso: <b>${fmtS(((g0.gameMs || 0) - (g0.advMs || 0)) / 1000)}</b>` +
+        (S.stepT && S.stepT[stNow] ? ` (habitual ${fmtS(api.stepMed(stNow))})` : '') +
+        (g0.accMs != null ? ` · misión: <b>${fmtS(((g0.gameMs || 0) - g0.accMs) / 1000)}</b>` : '') : '';
+      const missionTRows = Object.entries(S.missionT || {}).sort((a, b) => b[1].n - a[1].n).slice(0, 14).map(([k]) =>
+        `<tr><td>${esc(k)}</td>${timeCell(S.missionT, k)}</tr>`).join('');
       const missionRows = Object.entries(stg).sort((a, b) => b[1].n - a[1].n).slice(0, 14).map(([k, o]) =>
-        `<tr><td>${k === api.B.stage ? '▶ ' : ''}${esc(k)}</td><td class="num">${fmt(o.n)}</td>${cell(o.h, o.n)}${cell(o.p, o.n, true)}${cell(o.l, o.n)}<td class="num">${api.learnedTargets(k).length}</td><td class="num">${aimKeys(k).reduce((a, x) => a + api.learnedAim(x).length, 0)}/${aimKeys(k).reduce((a, x) => a + S.aim[x].pts.length, 0)}</td>${bncCell(k)}` +
+        `<tr><td>${k === api.B.stage ? '▶ ' : ''}${esc(k)}</td><td class="num">${fmt(o.n)}</td>${cell(o.h, o.n)}${cell(o.p, o.n, true)}${cell(o.l, o.n)}<td class="num">${api.learnedTargets(k).length}</td><td class="num">${aimKeys(k).reduce((a, x) => a + api.learnedAim(x).length, 0)}/${aimKeys(k).reduce((a, x) => a + S.aim[x].pts.length, 0)}</td>${bncCell(k)}${timeCell(S.stepT, k)}` +
         `<td style="font-size:11px">${api.learnedTriggers(k).map(l => `${esc(l.k.replace(/^[a-z]_/, ''))} ${Math.round(100 * l.rate)}%`).join(' · ') || '<span class="mut">—</span>'}</td></tr>`).join('');
       // the arrows that were flashing when the flipper hit: how often the ball went over the aimed spot and how often
       // the shot really advanced a mission (the two differ a lot: 317/319 sit in the central lane)
@@ -2876,10 +2991,11 @@
           <div><i>Experiencias</i><b>${fmt(learned)}</b></div><div><i>Decisiones</i><b>${fmt(T.decisions)}</b></div><div><i>Exploración</i><b>${pct(T.explore, T.decisions)}%</b></div></div>
           <div class="row sp" style="margin-top:8px"><span class="mut">Reinicios de partida (récords con «Ok»)</span><b>${B.restarts || 0} (${B.okClicks || 0})${B.restartFails ? ` <span class="bad">(${B.restartFails} fallidos)</span>` : ''}</b></div></div>
         <div class="box full"><h4>Misiones por paso · ahora: ${esc(api.B.stage || 'libre')}${api.B.strategy ? ' · 🛟 ' + esc(api.B.strategy) : ''}</h4>
-          <div class="mut" style="margin-bottom:6px">Misión en curso: <b>${esc(api.B.curMission || '—')}</b> · hechas en esta partida: <b>${esc(((api.G && api.G().done) || []).join(', ') || '—')}</b></div>
-          <div style="overflow-x:auto"><table><tr><th>Paso del juego</th><th class="num">Golpes</th><th class="num">Pasa</th><th class="num">Avanza</th><th class="num">Pierde</th><th class="num">Sitios</th><th class="num">Tiro</th><th class="num" title="Botes de los golpes de éxito: mínimo · media (éxitos) → N automático">Botes</th><th>Piezas aprendidas</th></tr>${missionRows || '<tr><td class="mut">Sin datos todavía</td></tr>'}</table></div>
+          <div class="mut" style="margin-bottom:6px">Misión en curso: <b>${esc(api.B.curMission || '—')}</b> · hechas en esta partida: <b>${esc(((api.G && api.G().done) || []).join(', ') || '—')}</b>${liveT}</div>
+          <div style="overflow-x:auto"><table><tr><th>Paso del juego</th><th class="num">Golpes</th><th class="num">Pasa</th><th class="num">Avanza</th><th class="num">Pierde</th><th class="num">Sitios</th><th class="num">Tiro</th><th class="num" title="Botes de los golpes de éxito: mínimo · media (éxitos) → N automático">Botes</th><th class="num" title="Tiempo desde el avance anterior hasta este paso: habitual (mediana) · mínimo (veces)">Tiempo</th><th>Piezas aprendidas</th></tr>${missionRows || '<tr><td class="mut">Sin datos todavía</td></tr>'}</table></div>
           <div class="note">Golpes guardados (últimos 2000). <b>Pasa</b> = la bola pasó por un sitio al que apuntaba (no es avanzar) ·
-            <b>Avanza</b> = el paso avanzó (lo que cuenta) · <b>Botes</b> = de sus golpes de éxito: mínimo · media (nº de éxitos) → N automático · <b>Pierde</b> = bola perdida justo después · <b>Sitios / Tiro / Piezas</b>: ver 🗺️ Capas.</div></div>
+            <b>Avanza</b> = el paso avanzó (lo que cuenta) · <b>Botes</b> = de sus golpes de éxito: mínimo · media (nº de éxitos) → N automático · <b>Tiempo</b> = desde el avance anterior de la partida hasta que avanzó este paso (tiempo de juego): habitual (mediana de las últimas 40) · mínimo (veces); el peso «Rapidez» premia bajar del habitual · <b>Pierde</b> = bola perdida justo después · <b>Sitios / Tiro / Piezas</b>: ver 🗺️ Capas.</div>
+          ${missionTRows ? `<h4 style="margin-top:12px">Tiempo por misión (de aceptada a completada)</h4><div style="overflow-x:auto"><table><tr><th>Misión</th><th class="num">Tiempo: habitual · mínimo (veces)</th></tr>${missionTRows}</table></div>` : ''}</div>
         <div class="box"><h4>Flechas que parpadeaban al golpear</h4>
           <div style="overflow-x:auto"><table><tr><th>Flechas</th><th class="num">Golpes</th><th class="num">Pasa</th><th class="num">Avanza</th><th class="num">Pierde</th></tr>${arrowRows || '<tr><td class="mut">Sin datos</td></tr>'}</table></div>
           <div class="note">Las flechas indican el paso, no el sitio: 317 y 319 están en el carril central y la bola pasa sola.</div></div>
@@ -2915,7 +3031,7 @@
       <div class="box full"><h4>Las pestañas</h4>${gl([
         ['🎮 Partida', 'Marcador, velocidad (1×–2× o ⚡ simulación rápida), mensaje del juego, estilo de juego activo, y las medidas del bot sobre las últimas 50 / 100 / 500 / 1000 partidas o todas.'],
         ['🗺️ Capas', 'Lo que se dibuja sobre la mesa, el mapa de calor de cada paso de misión, lo que el bot ha aprendido de cada zona y las marcas que pintas (peligro, premio, X de apuntar).'],
-        ['🏆 Puntuaciones', 'Las mejores configuraciones (estilos) comparadas, todas las partidas de 50 en 50 con su estilo, misiones y puntos de peso, y el Top 10.'],
+        ['🏆 Puntuaciones', 'Las mejores configuraciones (estilos) comparadas, todas las partidas de 50 en 50 con su estilo, misiones, tiempos (t1 · t2 · t3…) y puntos de peso, y el Top 50.'],
         ['🧠 Bot', 'Datos técnicos: seguimiento de la bola, golpes, aprendizaje, misiones por paso, eventos del juego y guardar / cargar lo aprendido.'],
         ['⚖️ Pesos', 'Los estilos de juego y los pesos con los que se puntúa cada golpe. Cada peso tiene un (i) que explica qué hace.']])}</div>
       <div class="box"><h4>Cómo se mide al bot</h4>${gl([
@@ -2924,7 +3040,11 @@
         ['Misiones distintas', 'Misiones diferentes superadas en cada partida (el bot prefiere las que aún no ha hecho).'],
         ['Puntos y mediana', 'Varían mucho por azar: con 50 partidas, la mediana se mueve ±170k. Para comparar, ~200 partidas de cada estilo o versión.'],
         ['Puntos de peso', 'Suma de la puntuación que el bot dio a sus golpes en la partida. Depende de los pesos: sirve para ver un estilo, no para comparar estilos.'],
-        ['Rango', 'Se cuenta por los ascensos («Promotion to…») de la partida, empezando en Cadet.']])}</div>
+        ['Rango', 'Se cuenta por los ascensos («Promotion to…») de la partida, empezando en Cadet.'],
+        ['t1, t2, t3…', 'Lo que tardó cada misión superada en la partida, en orden: t1 la primera, t2 la segunda, t3 la tercera… Cuenta desde que se acepta hasta que se supera, en tiempo de juego (igual a ×1, ×2 o en ⚡ rápido). Menos es mejor. En 🎮 Partida se ven los de la partida en curso (y el tN que va corriendo).'],
+        ['Ø (media)', 'Media de los tiempos t de una partida, o de todas las medidas. «Medias t1 · t2 · t3» = media de los t1 de las partidas medidas, de los t2… (entre paréntesis, cuántas partidas llegaron a esa misión).'],
+        ['Entre pasos', 'Tiempo medio entre dos avances de misión de la partida (seleccionar, aceptar, pasar de paso o superar). Es lo que premia el peso «Rapidez».'],
+        ['Partidas antiguas', 'Las partidas de antes de la 5.9.36 no guardaron tiempos: salen con «—» y no cuentan en las medias.']])}</div>
       <div class="box"><h4>Pesos y estilos de juego</h4>${gl([
         ['Peso', 'Lo que se suma a la puntuación de un golpe cuando pasa algo (misión, paso, bola perdida…), de −1000 a 1000. Positivo = premio; negativo = castigo.'],
         ['Castigos', 'Van en negativo (−20 = resta 20): bola perdida, Replay Ball, última bola, 2 flippers seguidos, mapa de peligro. Si se pierde la bola, sustituyen a lo bueno del golpe.'],
@@ -2959,7 +3079,8 @@
     // The HTML only depends on the saved values, so the 500 ms refresh does not touch the boxes while typing.
     const W_ROWS = [
       ['Misiones (de un mismo golpe solo cuenta la mayor)', [['compl', 'Misión completada'], ['newMission', '… y además no se había hecho en esta partida (se suma)'], ['step', 'Paso de misión («… Left:», «Roll Flags»)'],
-        ['acc', 'Misión aceptada o seleccionada'], ['fewB', 'Golpe de éxito con pocos botes (× 1 − botes / (N + 1); se suma)']]],
+        ['acc', 'Misión aceptada o seleccionada'], ['fewB', 'Golpe de éxito con pocos botes (× 1 − botes / (N + 1); se suma)'],
+        ['rapidez', 'Paso de misión más rápido que su tiempo habitual (× (habitual − tiempo) / habitual, de −1 a 1; se suma)']]],
       ['Rango', [['rankUp', 'Subir de rango (Ensign; se suma)'], ['rankMult', '… multiplicador por nivel (Lieutenant = puntos × (1 + mult)…)']]],
       ['Puntuación de la partida', [['sc3M', 'Llegar a 3 millones (se suma)'], ['sc7M', 'Llegar a 7 millones (se suma)'], ['sc10M', 'Llegar a 10 millones (se suma)'],
         ['scLow', 'Acabar la partida con menos de 1 millón (negativo; se suma al castigo de la última bola)']]],
@@ -3004,6 +3125,7 @@
       danger: 'Valor negativo, multiplicado por lo peligrosa (de 0 a 1) que es la celda más peligrosa que cruzó la bola tras el golpe: mapa aprendido de dónde se pierden bolas y celdas rojas pintadas. Se aplica aunque no se pierda la bola: aleja al bot de las zonas de riesgo.',
       judgeB: 'Lo que hace el golpe se cuenta hasta que la bola ha rebotado este número de veces (paredes, bumpers, dianas…; el golpe del flipper no cuenta). Con segundos y botes a la vez, manda lo que llegue antes. 0 = desactivado: solo cuenta el tiempo. No cuentan los botes del lanzamiento (Awaiting Deployment) ni los del flipper, y si la bola vuelve a tocar un flipper (pulsado o no) la cuenta vuelve a 0. Con la capa Apuntado, solo los golpes de éxito (dentro de estos N botes la misión se acepta, avanza o se completa) iluminan su rastro en oro, con los botes numerados. El castigo por bola perdida sigue yendo por tiempo.',
       bAuto: '1 = el bot elige el número de botes de cada golpe según el paso de misión en curso: los botes que necesitaron el 80 % de sus golpes de éxito en ese paso, + 2 de margen (de 1 a 30). Hasta tener 3 éxitos en un paso usa el N de arriba (8 si está a 0). Lo aprendido se ve en 🧠 Bot · Misiones por paso, columna Botes. 0 = usa siempre el N de arriba.',
+      rapidez: 'Premia gastar menos tiempo en cada paso de misión. Al avanzar un paso, compara lo que ha tardado desde el avance anterior (en tiempo de juego, igual a ×1, ×2 o en rápido) con su tiempo habitual (la mediana de sus últimas 40 veces; hace falta haberlo hecho 3 veces): × (habitual − tiempo) / habitual, de −1 a 1. Más rápido que lo habitual suma hasta el valor entero; más lento resta hasta el valor entero. Se ve en 🧠 Bot · Misiones por paso, columna Tiempo. 0 = el tiempo no importa.',
       fewB: 'Se suma cuando el golpe es de éxito (la misión se acepta, avanza o se completa dentro de sus botes): el valor entero con 0 botes, y menos cuantos más botes necesitó (× 1 − botes / (N + 1); sin límite de botes, N = 20). Así el bot aprende el tiro más directo para cada objetivo. 0 = no importa cuántos botes.',
       judgeS: 'Lo que hace el golpe (misiones, sitios, zonas, puntos, celdas verdes) se cuenta hasta estos segundos después. Más largo = se atribuyen al golpe cosas que hicieron golpes posteriores; más corto = se pierden efectos que tardan (rampas largas, agujeros). 0 = desactivado: solo cuentan los botes (como mucho 60 s); si los botes también están a 0, se usan 4 s.',
       lossFullS: 'Si la bola se pierde antes de estos segundos tras el golpe, el golpe recibe el castigo completo y no cuenta nada de lo bueno que hizo. 0 = desactivado: no hay tramo de castigo completo, el castigo baja desde el primer momento hasta «sin castigo».',

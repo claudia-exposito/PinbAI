@@ -4,6 +4,52 @@ Me gustaria seguir viendo la bola simualada en verde, me gustaria representar LA
 eN LA CARPTEA HAY UNA IMAGEN DE COMO ME GUSTARIA QUE ENTENDIERAS "SIN TITULO" RENOMBRALA Y CLASIFICALA, CADA FLIPER TIENE SU AREA DE EFECTO (OTRA CAPA MAS COMO LO SIGUIETNE)
 eL APUNTADO DEL BOT VA AFUNCIONAR ASI; CADA FLIPER (COLOR) TENDRA 3 PUNTOS, REPRESENTADOS COMOS LA X, LA PRIMERA ESTARA EN ARCO DESCRITO ANTERIORMENTE Y INDICARIA EL PUNTO DE IMPACTO DE LA BOLA CON EL FLIPER, EL SUGUNDO SE MOVERIA SOLO EN HORIZONTAL SOBRE UNA LINEA FIJA (IMAGINARIA LA ROSA), INDICARIA LA TRAYECTORIA ESPERADA DEL PRIMER GOLPE Y EL TERCER PUNTO SERIA EL LUGAR DE IMPACTO ESPERADO DE LA BOLA, CAUNDO LOS 3 PUNTOS PUNTOS COINCIDEN CON LO QUE SUCEDE Y LO ESPERADO SE "ILUMARÁ" EL TRAZO DE JADO POR LA BOLA, LO QUE SE ENTENDERIA COMO GRAN EXITO DE DISPARO
 
+5.9.38 (24 dic 2026) - tiempos t1, t2, t3 en Partida y Puntuaciones
+  - t1, t2, t3... = lo que tardo cada mision superada de la partida, en orden (de aceptada a superada, tiempo de
+    juego). Ø = media. Menos es mejor. Definidos en Ayuda > Como se mide al bot, con "Entre pasos".
+  - Partida: los tiempos de la partida en curso y el tN que va corriendo; en Misiones, tiempo medio por mision,
+    medias t1 · t2 · t3 (cuantas partidas llegaron a cada una) y tiempo medio entre pasos, comparados con las N
+    partidas anteriores (verde = mas rapido).
+  - Puntuaciones: columnas Tiempos t1 · t2 · t3... y Entre pasos en Todas las partidas y Top 50; en Mejores
+    configuraciones, Ø t por mision, medias t1 · t2 · t3 y Entre pasos de cada estilo.
+  - Las partidas de antes de la 5.9.36 no guardaron tiempos: salen con "-" y no cuentan en las medias.
+  - Probado en el navegador de Claude con 2 partidas reales (t1 33 s y 54 s, media 44 s); sin errores. No probado aun
+    con partidas de 2 o mas misiones superadas.
+
+5.9.37 (24 dic 2026) - arreglo: botes aprendidos por paso
+  - Fallo (desde la 5.9.32): al guardar, la lista de botes de cada paso (S.bnc) se juntaba posicion a posicion. Cada vez
+    que crecia, los botes ya guardados pasaban a 0, incluso con UNA sola ventana; con varias ventanas ademas se sumaban
+    (4 en una y 5 en otra daban 9). El N automatico de botes y la columna Botes salian de esos datos falsos.
+  - Ahora cada bote se guarda como registro [botes, fecha] (bh) y cada ventana anade los suyos; el minimo de botes se
+    junta como minimo, no sumando.
+  - Lo aprendido antes se convierte al cargar: de cada paso solo se conserva el ULTIMO bote (el unico fiable) y el
+    minimo si es valido. El N automatico vuelve a aprenderse con los golpes de exito nuevos (hacen falta 3 por paso).
+  - Probado en el navegador de Claude: conversion de datos viejos (7 y 4 conservados, 55 descartado), 2 ventanas -> 3
+    botes, minimo 4 y 2 -> 2, y con una ventana jugando se guardan 2, 2, 1 (antes habria quedado 0, 0, 1).
+
+5.9.36 (24 dic 2026) - tiempos de misiones y peso Rapidez
+  - Tiempo de cada paso de mision: desde el avance anterior de la partida (o su inicio) hasta que avanza, en tiempo de
+    juego (igual a x1, x2 o en rapido). Se guardan las 40 ultimas veces de cada paso (S.stepT) y de cada mision, de
+    aceptada a completada (S.missionT). Dos avances a menos de 0,5 s son el mismo mensaje repetido y no cuentan.
+  - Panel > Bot > Misiones por paso: columna Tiempo (habitual = mediana · minimo (veces)), reloj del paso y de la mision
+    en curso, y tabla "Tiempo por mision". Cada partida guarda mDoneS (segundos de cada mision hecha) y tAdv (media
+    de segundos entre avances); tambien van en __api.remote() para la web.
+  - Peso Rapidez: al avanzar un paso con 3 tiempos o mas, rapidez x (habitual - tiempo) / habitual, de -1 a 1, a los
+    golpes que se estan juzgando. Por defecto 20 en Objetivos (paso 30: un paso lento sigue sumando) y 0 en el resto.
+  - Varias ventanas: los tiempos se juntan como lista (cada ventana anade los suyos). Probado: 2 ventanas -> 3 tiempos.
+  - Probado en el navegador de Claude (rapido x3): pasos cronometrados, mision "Launch Training" 53,7 s, la partida
+    guarda mDoneS [54] y tAdv 39,8, panel y pesos sin errores. El efecto del peso en el juego necesita muchas partidas.
+
+5.9.35 (24 dic 2026) - preparado para la Suite Adanoter (panel en vivo)
+  - __api.remote(desde): estado en directo (marcador, bola, mensaje, objetivo, estilo, velocidad, rapido) y las partidas
+    nuevas desde una fecha, en tandas de 5000, para que la web guarde el historial completo.
+  - __api.command(orden): solo on, style, speed y fast; todo se comprueba antes y una orden mala no cambia nada.
+    Probado en el navegador de Claude: 18 campos, solo partidas nuevas, 9 ordenes malas rechazadas, las buenas aplicadas.
+  - Lanzador: suite.ps1 y "PinbAI - Conectar con la web.bat". Manda a la web el estado de cada ventana y las partidas
+    (una sola vez, las ventanas comparten historial) y aplica sus ordenes. Apagado hasta conectar el PC.
+  - Vigilante: una ventana con el bot apagado a proposito ya no se da por bloqueada ni se relanza.
+    Probado en una copia aislada con 2 ventanas, 4500 partidas inventadas y una web de pruebas.
+
 5.9.34 (17 dic 2026)
   - Entrenar.bat: 11 ventanas sin sonido (navegador con --mute-audio y el audio del juego suspendido en cada ventana).
     Colocacion: 9 en cuadricula 3x3 y una columna a la derecha con 2 ventanas que juegan y muestran el panel

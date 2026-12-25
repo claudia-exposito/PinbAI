@@ -1,3 +1,6 @@
 # lo aprendido y los registros de cada PC no se suben
 PinbAI/aprendizaje/
 *.log
+# notas de trabajo de Claudia.Corp (rutas de este PC): no van al repositorio publico
+CLAUDE.md
+.claude/
